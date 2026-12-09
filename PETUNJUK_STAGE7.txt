@@ -1,0 +1,40 @@
+STAGE 7 — Password Gate, Splash, Session Logic
+Salin isi ZIP ini ke root project (timpa file yang namanya sama).
+
+FILE BARU
+ app/src/main/java/com/ilham/floatingbrowser/AuthSession.kt
+ app/src/main/java/com/ilham/floatingbrowser/PasswordVerifier.kt
+ app/src/main/java/com/ilham/floatingbrowser/Branding.kt
+ app/src/main/java/com/ilham/floatingbrowser/PasswordActivity.kt
+ app/src/main/java/com/ilham/floatingbrowser/SplashActivity.kt
+ app/src/main/res/layout/activity_password.xml
+ app/src/main/res/layout/activity_splash.xml
+ app/src/main/res/values/s7_colors.xml, s7_strings.xml, s7_themes.xml
+ app/src/main/res/values-v31/s7_themes.xml
+ app/src/main/res/drawable/bg_s7_field.xml, bg_s7_button.xml, ic_s7_eye.xml, ic_s7_eye_off.xml, s7_splash_empty.xml
+ app/src/main/res/raw/s7_keep.xml
+
+FILE DIUBAH (kode lengkap)
+ app/src/main/AndroidManifest.xml            -> PasswordActivity jadi launcher; MainActivity tidak diekspor
+ app/src/main/java/.../MainActivity.kt       -> cek sesi, aktivasi wajib sesi, debounce, umpan balik gagal start
+ app/src/main/java/.../FloatingService.kt    -> HANYA tambah AuthSession.reset() di onDestroy()
+
+TIDAK DIUBAH: BrowserWindow, BubbleView, UploadBridge, SessionStore, FileManager*, StorageAccess, UploadFileProvider,
+ activity_main.xml, strings.xml, Gradle, workflow.
+
+SYARAT
+ - Logo asli: drawable-nodpi/logo.png (atau .jpg). Ikut ke ZIP project Anda, bukan ZIP ini. Juga dikenali: ilham_logo.*.
+   Jangan ada dua file dengan nama dasar sama (logo.png dan logo.jpg) -> duplicate resource.
+ - Style Theme.FloatingBrowser harus ada (sudah dipakai manifest). Tema baru mewarisinya.
+ - Gradle: tidak ada dependensi baru. Memakai API 26+ (PBKDF2WithHmacSHA256), sama dengan Notification.Builder(channel).
+
+ATURAN SESI
+ - Password benar -> Splash -> MainActivity.
+ - Minimize/restore, pindah aplikasi, kembali ke MainActivity: tidak minta password.
+ - STOP (tombol / notifikasi / izin overlay dicabut) -> FloatingService.onDestroy -> sesi reset.
+   Tombol Aktifkan berikutnya membuka gerbang password dulu (mode kembali, tanpa splash).
+ - MainActivity ditutup (Back) saat service TIDAK aktif -> sesi reset. Saat service aktif -> sesi tetap.
+ - Proses dimatikan Android -> sesi hilang (hanya di memori) -> password diminta lagi.
+ - 5 kali salah -> kunci 30 detik.
+
+STATUS PENGUJIAN: belum dikompilasi dan belum diuji di perangkat. Build lewat GitHub Actions lalu jalankan daftar uji di laporan.

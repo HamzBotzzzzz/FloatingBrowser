@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="s7_bg">#0B0F17</color>
+    <color name="s7_surface">#141A26</color>
+    <color name="s7_stroke">#232C3D</color>
+    <color name="s7_text">#F2F5FA</color>
+    <color name="s7_muted">#8A94A8</color>
+    <color name="s7_accent">#3B82F6</color>
+    <color name="s7_accent_light">#60A5FA</color>
+    <color name="s7_accent_dark">#2563EB</color>
+    <color name="s7_disabled">#2A3446</color>
+    <color name="s7_error">#FF7A7A</color>
+</resources>

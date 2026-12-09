@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
@@ -22,8 +24,23 @@ class MainActivity : Activity() {
     private lateinit var storageText: TextView
     private lateinit var storageButton: Button
 
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** True bila MainActivity ditutup sebelum tampil karena belum ada sesi password. */
+    private var blocked = false
+    private var awaitingGate = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Tanpa sesi valid (proses dimulai ulang Android, atau dibuka langsung): lewat gerbang dulu.
+        if (!AuthSession.isValid) {
+            blocked = true
+            startActivity(Intent(this, PasswordActivity::class.java))
+            finish()
+            return
+        }
+
         setContentView(R.layout.activity_main)
 
         statusText = findViewById(R.id.status_text)
@@ -40,11 +57,11 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Logo milik Ilham dipasang dari res/drawable-nodpi/ilham_logo.(png|jpg).
-     * Jika file belum ada, ImageView tetap tersembunyi: tidak ada ikon pengganti.
+     * Logo asli Ilham dari res/drawable-nodpi (logo.png/jpg atau ilham_logo.png/jpg).
+     * Jika tidak ada, ImageView tetap tersembunyi: tidak ada ikon pengganti.
      */
     private fun showLogoIfAvailable() {
-        val logoRes = resources.getIdentifier("ilham_logo", "drawable", packageName)
+        val logoRes = Branding.logoRes(this)
         if (logoRes == 0) return
         val logo = findViewById<ImageView>(R.id.logo_image)
         logo.setImageResource(logoRes)
@@ -53,11 +70,28 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (blocked) return
         FloatingService.stateListener = ::updateUi
     }
 
     override fun onResume() {
         super.onResume()
+        if (blocked) return
+
+        // Sesi hangus selagi aplikasi di background (mis. STOP dari notifikasi): minta password lagi.
+        // Pindah aplikasi biasa atau kembali ke sini TIDAK mengubah sesi, jadi tidak meminta apa pun.
+        if (!AuthSession.isValid) {
+            if (!awaitingGate) {
+                awaitingGate = true
+                startActivity(
+                    Intent(this, PasswordActivity::class.java)
+                        .putExtra(PasswordActivity.EXTRA_RETURN, true)
+                )
+            }
+            return
+        }
+        awaitingGate = false
+
         // Izin overlay bisa dicabut saat aplikasi di background.
         if (FloatingService.isRunning && !Settings.canDrawOverlays(this)) {
             stopFloatingService()
@@ -68,11 +102,31 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-        FloatingService.stateListener = null
+        if (!blocked) FloatingService.stateListener = null
         super.onStop()
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        // Aplikasi benar-benar ditutup tanpa service aktif: sesi berakhir, buka berikutnya minta password.
+        // Bila service masih aktif (hanya bubble), sesi tetap berlaku.
+        if (isFinishing && !FloatingService.isRunning) AuthSession.reset()
+        super.onDestroy()
+    }
+
     private fun onActivateClicked() {
+        if (FloatingService.isRunning) return
+
+        // Setelah STOP/OFF sesi sudah di-reset: aktivasi berikutnya wajib lewat password.
+        if (!AuthSession.isValid) {
+            awaitingGate = true
+            startActivity(
+                Intent(this, PasswordActivity::class.java)
+                    .putExtra(PasswordActivity.EXTRA_RETURN, true)
+            )
+            return
+        }
+
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, R.string.toast_need_overlay, Toast.LENGTH_LONG).show()
             startActivity(
@@ -115,7 +169,7 @@ class MainActivity : Activity() {
             // Bubble tetap bisa jalan tanpa notifikasi; hanya aksi "Matikan" di notifikasi yang tidak terlihat.
             Toast.makeText(this, R.string.toast_no_notification, Toast.LENGTH_LONG).show()
         }
-        startFloatingService()
+        if (AuthSession.isValid) startFloatingService()
     }
 
     /** Hanya dipanggil dari tombol: halaman pengaturan tidak pernah dibuka otomatis. */
@@ -139,14 +193,35 @@ class MainActivity : Activity() {
     }
 
     private fun startFloatingService() {
-        startForegroundService(Intent(this, FloatingService::class.java))
+        if (FloatingService.isRunning) return
+        // Cegah tekan berulang selama service sedang dimulai; updateUi() mengaktifkan kembali.
+        activateButton.isEnabled = false
+        try {
+            startForegroundService(Intent(this, FloatingService::class.java))
+        } catch (e: RuntimeException) {
+            Toast.makeText(this, R.string.s7_toast_start_failed, Toast.LENGTH_LONG).show()
+            updateUi()
+            return
+        }
+        // Service yang tidak sempat berjalan (mis. izin hilang) diberi umpan balik, bukan diam saja.
+        handler.postDelayed({
+            if (!FloatingService.isRunning) {
+                Toast.makeText(this, R.string.s7_toast_start_failed, Toast.LENGTH_LONG).show()
+            }
+            updateUi()
+        }, START_CHECK_MS)
     }
 
     private fun stopFloatingService() {
         stopService(Intent(this, FloatingService::class.java))
+        // FloatingService.onDestroy() juga mereset; dilakukan di sini agar tidak ada celah waktu.
+        AuthSession.reset()
+        Toast.makeText(this, R.string.s7_toast_stopped, Toast.LENGTH_SHORT).show()
+        updateUi()
     }
 
     private fun updateUi() {
+        if (blocked) return
         val running = FloatingService.isRunning
         statusText.setText(if (running) R.string.status_active else R.string.status_inactive)
         activateButton.isEnabled = !running
@@ -156,5 +231,6 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_NOTIFICATIONS = 1001
         const val REQUEST_STORAGE = 1002
+        const val START_CHECK_MS = 1500L
     }
 }

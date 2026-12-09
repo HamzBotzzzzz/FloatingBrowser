@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FloatingBrowser.Gate" parent="Theme.FloatingBrowser">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/s7_bg</item>
+        <item name="android:statusBarColor">@color/s7_bg</item>
+        <item name="android:navigationBarColor">@color/s7_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/s7_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/s7_splash_empty</item>
+    </style>
+</resources>

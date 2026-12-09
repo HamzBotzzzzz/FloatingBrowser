@@ -23,14 +23,30 @@
         android:theme="@style/Theme.FloatingBrowser"
         android:usesCleartextTraffic="false">
 
+        <!-- Stage 7: gerbang password adalah pintu masuk (launcher). -->
         <activity
-            android:name=".MainActivity"
-            android:exported="true">
+            android:name=".PasswordActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:theme="@style/Theme.FloatingBrowser.Gate"
+            android:windowSoftInputMode="adjustResize|stateHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Splash animasi: hanya setelah password benar. -->
+        <activity
+            android:name=".SplashActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.FloatingBrowser.Gate" />
+
+        <!-- Tidak lagi launcher dan tidak diekspor; selalu lewat gerbang password. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="false" />
 
         <!--
             Menyajikan file dari shared storage ke WebView sebagai content:// (hanya baca).

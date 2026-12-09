@@ -127,6 +127,9 @@ class FloatingService : Service() {
         closeFileManager()
         removeBubble()
         isRunning = false
+        // STOP/OFF yang sebenarnya (tombol, notifikasi, izin overlay dicabut): sesi password hangus.
+        // Minimize/close browser tidak melewati sini.
+        AuthSession.reset()
         stateListener?.invoke()
         super.onDestroy()
     }

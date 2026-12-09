@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s7_title">FLOATING BROWSER</string>
+    <string name="s7_subtitle">MADE BY ILHAM</string>
+    <string name="s7_hint">MASUKKAN PASSWORD</string>
+    <string name="s7_enter">ENTER  →</string>
+    <string name="s7_show_password">Tampilkan password</string>
+    <string name="s7_hide_password">Sembunyikan password</string>
+    <string name="s7_wrong">Password salah. Silakan coba lagi.</string>
+    <string name="s7_empty">Masukkan password terlebih dahulu.</string>
+    <string name="s7_locked">Terlalu banyak percobaan. Coba lagi dalam %1$d detik.</string>
+    <string name="s7_logo_desc">Logo Floating Browser</string>
+    <string name="s7_toast_stopped">Floating Browser dihentikan. Password diperlukan untuk mengaktifkan lagi.</string>
+    <string name="s7_toast_start_failed">Floating Browser gagal dijalankan. Periksa izin tampil di atas aplikasi lain, lalu coba lagi.</string>
+</resources>
