@@ -85,7 +85,7 @@ object UploadBridge {
 
     /**
      * Ubah accept="" dari website menjadi daftar tipe MIME.
-     * Mendukung "image/*", "application/pdf", ".pdf", dan daftar dipisah koma.
+     * Mendukung tipe wildcard gambar, "application/pdf", ".pdf", dan daftar dipisah koma.
      * Kosong atau tidak dikenali -> semua tipe.
      */
     fun normalizeMimeTypes(accept: Array<String>?): List<String> {
