@@ -7,9 +7,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Icon
@@ -29,6 +32,14 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.Toast
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.concurrent.Executors
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -67,6 +78,10 @@ class FloatingService : Service() {
     private var pointerOverlay: PointerOverlay? = null
     // Selection (koordinat view) yang diingat selama menunggu izin capture; dipulihkan bila izin ditolak.
     private var savedSelection: RectF? = null
+    private var ocrPreview: OcrPreviewWindow? = null
+    private var ocrLoadingView: View? = null
+    private val ocrExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var ocrGeneration = 0
 
     // File Manager. Posisi dan ukuran diingat selama service hidup; folder selalu mulai dari root.
     private var fileManager: FileManagerWindow? = null
@@ -133,6 +148,10 @@ class FloatingService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         removeModeMenu()
         CaptureBridge.clear()
+        cancelPendingCapture()
+        invalidateOcr()
+        closeOcrPreview()
+        ocrExecutor.shutdownNow()
         closePointerOverlay()
         destroyBrowser()
         closeFileManager()
@@ -209,6 +228,8 @@ class FloatingService : Service() {
     }
 
     private fun switchToBrowser() {
+        cancelPendingCapture()
+        invalidateOcr(); closeOcrPreview()
         // Pointer overlay dilepas sebelum browser ditampilkan.
         CaptureBridge.clear(); savedSelection = null
         closePointerOverlay()
@@ -218,6 +239,8 @@ class FloatingService : Service() {
 
     /** Pointer Mode: overlay langsung tampil. Tidak ada MediaProjection / dialog izin di sini. */
     private fun openPointerMode() {
+        cancelPendingCapture()
+        invalidateOcr(); closeOcrPreview()
         closePointerOverlay()
         closeBrowserForModeSwitch()
         activeMode = Mode.POINTER
@@ -237,10 +260,22 @@ class FloatingService : Service() {
 
     private fun openBrowser() {
         // File Manager yang sedang terbuka adalah jendela mandiri: tidak dibatalkan saat browser dibuka.
-        val window = browserWindow ?: createBrowser() ?: return
-        activeMode = Mode.BROWSER
-        bubble?.visibility = View.GONE
-        window.show()
+        val window = browserWindow ?: createBrowser()
+        if (window == null) {
+            activeMode = Mode.NONE
+            showBubbleAgain()
+            return
+        }
+        try {
+            activeMode = Mode.BROWSER
+            bubble?.visibility = View.GONE
+            window.show()
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Browser window gagal ditampilkan", error)
+            activeMode = Mode.NONE
+            showBubbleAgain()
+            Toast.makeText(this, R.string.toast_webview_unavailable, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Dibuat sekali; dipakai ulang sampai ditutup. Mengembalikan null jika gagal. */
@@ -506,6 +541,8 @@ class FloatingService : Service() {
 
     /** Tombol X: batalkan selection. Tidak ada capture, tidak ada izin yang diminta. */
     private fun cancelPointerMode() {
+        cancelPendingCapture()
+        invalidateOcr(); closeOcrPreview()
         CaptureBridge.clear()
         savedSelection = null
         closePointerOverlay()
@@ -536,11 +573,14 @@ class FloatingService : Service() {
     }
 
     private fun onCaptureResult(result: CaptureBridge.Result) {
-        if (activeMode != Mode.POINTER) return // Pointer Mode sudah ditutup (mis. service dihentikan)
+        if (activeMode != Mode.POINTER) {
+            // Callback mungkin sudah terjadwal tepat sebelum mode berpindah; jangan sisakan PNG.
+            if (result is CaptureBridge.Result.Saved) File(cacheDir, result.fileName).delete()
+            return
+        }
         when (result) {
             is CaptureBridge.Result.Saved -> {
-                savedSelection = null; activeMode = Mode.NONE; showBubbleAgain()
-                Toast.makeText(this, getString(R.string.pointer_crop_saved, result.fileName), Toast.LENGTH_LONG).show()
+                startOcr(File(cacheDir, result.fileName))
             }
             is CaptureBridge.Result.PermissionDenied -> {
                 // Pengguna menolak: kembali ke overlay dengan selection yang sama.
@@ -552,6 +592,201 @@ class FloatingService : Service() {
                 Toast.makeText(this, R.string.pointer_capture_failed, Toast.LENGTH_LONG).show()
                 showPointerOverlay(savedSelection)
             }
+        }
+    }
+
+    /** Hentikan capture satu-kali bila mode/service ditutup sebelum hasil diterima. */
+    private fun cancelPendingCapture() {
+        try { stopService(Intent(this, ScreenCaptureService::class.java)) }
+        catch (error: RuntimeException) { Log.w(TAG, "Gagal menghentikan capture tertunda", error) }
+    }
+
+    // ---------------------------------------------------------------- OCR / review / Google AI Mode
+
+    /** Decode + ML Kit work runs off the UI thread. Generation tokens discard stale results. */
+    private fun startOcr(cropFile: File) {
+        invalidateOcr()
+        val generation = ocrGeneration
+        showOcrLoading()
+        ocrExecutor.execute {
+            var bitmap: android.graphics.Bitmap? = null
+            try {
+                if (!cropFile.isFile || cropFile.length() <= 0L) throw IllegalStateException("crop_invalid")
+                val decodedBitmap = BitmapFactory.decodeFile(cropFile.absolutePath)
+                    ?: throw IllegalStateException("bitmap_decode_failed")
+                bitmap = decodedBitmap
+                val image = InputImage.fromBitmap(decodedBitmap, 0)
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                recognizer.process(image)
+                    .addOnSuccessListener { result ->
+                        val orderedText = result.textBlocks.joinToString("\n\n") { block ->
+                            block.lines.joinToString("\n") { line -> line.text }
+                        }.trim()
+                        bitmap?.recycle(); bitmap = null
+                        recognizer.close()
+                        cropFile.delete()
+                        if (generation != ocrGeneration || !isRunning) return@addOnSuccessListener
+                        closeOcrLoading()
+                        if (orderedText.isBlank()) {
+                            Toast.makeText(this, "Tidak ada teks terbaca. Silakan scan ulang.", Toast.LENGTH_LONG).show()
+                            showPointerOverlay(savedSelection)
+                        } else if (orderedText.length > MAX_OCR_CHARS) {
+                            Toast.makeText(this, "Teks terlalu panjang. Pilih area yang lebih kecil lalu scan ulang.", Toast.LENGTH_LONG).show()
+                            showPointerOverlay(savedSelection)
+                        } else {
+                            savedSelection = pointerOverlay?.selectionSnapshot() ?: savedSelection
+                            showOcrPreview(orderedText)
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        bitmap?.recycle(); bitmap = null
+                        recognizer.close()
+                        cropFile.delete()
+                        if (generation != ocrGeneration || !isRunning) return@addOnFailureListener
+                        closeOcrLoading()
+                        Log.e(TAG, "ML Kit OCR gagal", error)
+                        Toast.makeText(this, "OCR gagal membaca gambar. Coba scan ulang.", Toast.LENGTH_LONG).show()
+                        showPointerOverlay(savedSelection)
+                    }
+            } catch (error: Exception) {
+                bitmap?.recycle()
+                cropFile.delete()
+                mainHandler.post {
+                    if (generation != ocrGeneration || !isRunning) return@post
+                    closeOcrLoading()
+                    Log.e(TAG, "Gagal menyiapkan gambar OCR", error)
+                    Toast.makeText(this, "Gambar crop tidak valid atau gagal diproses.", Toast.LENGTH_LONG).show()
+                    showPointerOverlay(savedSelection)
+                }
+            }
+        }
+    }
+
+    private fun invalidateOcr() {
+        ocrGeneration++
+        closeOcrLoading()
+    }
+
+    private fun showOcrLoading() {
+        closeOcrLoading()
+        val root = FrameLayout(this).apply { setBackgroundColor(0x99000000.toInt()) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF171B22.toInt()); cornerRadius = 24f
+            }
+        }
+        panel.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(42), dp(42)))
+        panel.addView(TextView(this).apply {
+            text = "MEMBACA TEKS…"; textSize = 13f; setTextColor(-1)
+            gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
+        })
+        root.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        try { windowManager.addView(root, params); ocrLoadingView = root }
+        catch (error: RuntimeException) { Log.w(TAG, "OCR loading overlay gagal", error) }
+    }
+
+    private fun closeOcrLoading() {
+        val view = ocrLoadingView ?: return
+        ocrLoadingView = null
+        try { windowManager.removeViewImmediate(view) } catch (_: RuntimeException) { }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun showOcrPreview(text: String) {
+        closeOcrPreview()
+        closePointerOverlay()
+        val preview = OcrPreviewWindow(this, text,
+            onCancel = {
+                closeOcrPreview(); savedSelection = null; activeMode = Mode.NONE; showBubbleAgain()
+            },
+            onScanAgain = {
+                closeOcrPreview(); activeMode = Mode.POINTER; showPointerOverlay(savedSelection)
+            },
+            onContinue = { correctedText -> continueToGoogleAi(correctedText) }
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            dimAmount = 0.55f
+            softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        }
+        try {
+            windowManager.addView(preview, params)
+            ocrPreview = preview
+            bubble?.visibility = View.GONE
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Preview OCR gagal ditampilkan", error)
+            Toast.makeText(this, "Preview OCR tidak dapat dibuka.", Toast.LENGTH_LONG).show()
+            activeMode = Mode.NONE
+            showBubbleAgain()
+        }
+    }
+
+    private fun closeOcrPreview() {
+        val view = ocrPreview ?: return
+        ocrPreview = null
+        try { windowManager.removeViewImmediate(view) } catch (_: RuntimeException) { }
+    }
+
+    /** Confirmed text only: clipboard fallback + official AI Mode entry URL. */
+    private fun continueToGoogleAi(confirmedText: String) {
+        if (confirmedText.isBlank()) {
+            Toast.makeText(this, "Teks pertanyaan masih kosong.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val prompt = "Tolong bantu jawab dan jelaskan soal berikut dengan langkah yang mudah dipahami:\n\n$confirmedText"
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Floating Browser OCR question", prompt))
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Clipboard gagal", error)
+            Toast.makeText(this, "Clipboard gagal digunakan. Teks belum diteruskan.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        closeOcrPreview()
+        closePointerOverlay()
+        savedSelection = null
+        val window = browserWindow ?: createBrowser()
+        if (window == null) {
+            activeMode = Mode.NONE
+            showBubbleAgain()
+            Toast.makeText(this, "Browser tidak dapat dibuka. Pertanyaan sudah disalin ke clipboard.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            // AI Mode has a documented entry URL; Google does not document a URL query-prefill API.
+            window.navigate(GOOGLE_AI_MODE_URL)
+            activeMode = Mode.BROWSER
+            bubble?.visibility = View.GONE
+            window.show()
+            Toast.makeText(this, "Pertanyaan disalin. Di AI Mode, tempel pada kolom Ask anything.", Toast.LENGTH_LONG).show()
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Google AI Mode gagal dibuka", error)
+            activeMode = Mode.NONE
+            window.hide()
+            showBubbleAgain()
+            Toast.makeText(this, "AI Mode gagal dibuka. Pertanyaan tetap tersedia di clipboard.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -618,6 +853,8 @@ class FloatingService : Service() {
     }
 
     companion object {
+        private const val GOOGLE_AI_MODE_URL = "https://www.google.com/ai"
+        private const val MAX_OCR_CHARS = 20000
         const val ACTION_STOP = "com.ilham.floatingbrowser.action.STOP"
 
         private const val TAG = "FloatingService"

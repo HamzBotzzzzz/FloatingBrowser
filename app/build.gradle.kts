@@ -24,3 +24,9 @@ android {
         jvmTarget = "17"
     }
 }
+
+
+dependencies {
+    // On-device Latin text recognition (covers Indonesian and other Latin-script text).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+}

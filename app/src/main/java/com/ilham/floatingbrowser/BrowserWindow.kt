@@ -153,6 +153,11 @@ class BrowserWindow(
         webView.loadUrl(url ?: UrlResolver.DEFAULT_URL)
     }
 
+    /** Navigate the existing WebView without replacing its instance or browser session. */
+    fun navigate(url: String) {
+        webView.loadUrl(url)
+    }
+
     /**
      * Tampilkan kembali window dengan WebView yang sama. Tidak ada loadUrl/reload di sini:
      * halaman, scroll, form, dan riwayat Back/Forward tetap seperti saat di-minimize.

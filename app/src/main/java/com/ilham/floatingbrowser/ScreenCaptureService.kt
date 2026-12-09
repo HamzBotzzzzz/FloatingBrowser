@@ -139,20 +139,32 @@ class ScreenCaptureService : Service() {
                 return
             }
             val name = image.use {
+                if (!rect.left.isFinite() || !rect.top.isFinite() ||
+                    !rect.right.isFinite() || !rect.bottom.isFinite() ||
+                    rect.width() < 1f || rect.height() < 1f) {
+                    throw IllegalArgumentException("invalid_selection_rect")
+                }
                 val plane = it.planes[0]
                 val pixelStride = plane.pixelStride
                 val rowPadding = plane.rowStride - pixelStride * width
                 val full = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
-                full.copyPixelsFromBuffer(plane.buffer)
-                val left = rect.left.toInt().coerceIn(0, width - 1)
-                val top = rect.top.toInt().coerceIn(0, height - 1)
-                val right = rect.right.toInt().coerceIn(left + 1, width)
-                val bottom = rect.bottom.toInt().coerceIn(top + 1, height)
-                val crop = Bitmap.createBitmap(full, left, top, right - left, bottom - top)
-                val out = File(cacheDir, "stage8-crop-${System.currentTimeMillis()}.png")
-                out.outputStream().use { s -> crop.compress(Bitmap.CompressFormat.PNG, 100, s) }
-                crop.recycle(); full.recycle()
-                out.name
+                var crop: Bitmap? = null
+                try {
+                    full.copyPixelsFromBuffer(plane.buffer)
+                    val left = rect.left.toInt().coerceIn(0, width - 1)
+                    val top = rect.top.toInt().coerceIn(0, height - 1)
+                    val right = rect.right.toInt().coerceIn(left + 1, width)
+                    val bottom = rect.bottom.toInt().coerceIn(top + 1, height)
+                    val cropBitmap = Bitmap.createBitmap(full, left, top, right - left, bottom - top)
+                    crop = cropBitmap
+                    val out = File(cacheDir, "stage8-crop-${System.currentTimeMillis()}.png")
+                    val compressed = out.outputStream().use { stream -> cropBitmap.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                    if (!compressed) { out.delete(); throw IllegalStateException("crop_compress_failed") }
+                    out.name
+                } finally {
+                    crop?.recycle()
+                    full.recycle()
+                }
             }
             finish(CaptureBridge.Result.Saved(name))
         } catch (e: Exception) {
