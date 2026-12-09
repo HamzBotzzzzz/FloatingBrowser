@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -149,7 +150,31 @@ class MainActivity : Activity() {
             return
         }
 
-        startFloatingService()
+        requestScreenCapture()
+    }
+
+    /** Izin Screen Capture diminta SEKALI di awal aktivasi lewat dialog resmi Android. */
+    private fun requestScreenCapture() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        try {
+            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_PROJECTION)
+        } catch (e: RuntimeException) {
+            Toast.makeText(this, R.string.s92_toast_capture_dialog_failed, Toast.LENGTH_LONG).show()
+            updateUi()
+        }
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PROJECTION) return
+        if (resultCode == RESULT_OK && data != null && AuthSession.isValid) {
+            startFloatingService(resultCode, data)
+        } else {
+            // Izin ditolak: Pointer Mode tidak boleh berjalan. Tombol Aktifkan tetap tersedia untuk mencoba lagi.
+            Toast.makeText(this, R.string.s92_toast_capture_denied, Toast.LENGTH_LONG).show()
+            updateUi()
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -169,7 +194,7 @@ class MainActivity : Activity() {
             // Bubble tetap bisa jalan tanpa notifikasi; hanya aksi "Matikan" di notifikasi yang tidak terlihat.
             Toast.makeText(this, R.string.toast_no_notification, Toast.LENGTH_LONG).show()
         }
-        if (AuthSession.isValid) startFloatingService()
+        if (AuthSession.isValid) requestScreenCapture()
     }
 
     /** Hanya dipanggil dari tombol: halaman pengaturan tidak pernah dibuka otomatis. */
@@ -192,12 +217,16 @@ class MainActivity : Activity() {
         storageButton.visibility = if (granted) View.GONE else View.VISIBLE
     }
 
-    private fun startFloatingService() {
+    private fun startFloatingService(resultCode: Int, data: Intent) {
         if (FloatingService.isRunning) return
         // Cegah tekan berulang selama service sedang dimulai; updateUi() mengaktifkan kembali.
         activateButton.isEnabled = false
         try {
-            startForegroundService(Intent(this, FloatingService::class.java))
+            startForegroundService(
+                Intent(this, FloatingService::class.java)
+                    .putExtra(FloatingService.EXTRA_PROJECTION_CODE, resultCode)
+                    .putExtra(FloatingService.EXTRA_PROJECTION_DATA, data)
+            )
         } catch (e: RuntimeException) {
             Toast.makeText(this, R.string.s7_toast_start_failed, Toast.LENGTH_LONG).show()
             updateUi()
@@ -231,6 +260,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_NOTIFICATIONS = 1001
         const val REQUEST_STORAGE = 1002
+        const val REQUEST_PROJECTION = 1003
         const val START_CHECK_MS = 1500L
     }
 }

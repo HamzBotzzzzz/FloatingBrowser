@@ -380,7 +380,11 @@ class BrowserWindow(
         )
     }
 
+    /** Dipanggil saat halaman utama gagal dimuat (jaringan/SSL). Dipakai verifikasi AI Mode. */
+    var onMainFrameError: ((String) -> Unit)? = null
+
     private fun showError(description: String) {
+        onMainFrameError?.invoke(description)
         progressBar.visibility = GONE
         errorText.text = context.getString(R.string.error_load, description)
         errorText.visibility = VISIBLE

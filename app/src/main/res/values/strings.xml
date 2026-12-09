@@ -66,4 +66,6 @@
     <string name="capture_notif_text">Memotong area yang dipilih…</string>
     <string name="pointer_overlay_failed">Pointer overlay tidak dapat ditampilkan.</string>
     <string name="pointer_crop_saved">Area berhasil dipotong dan disimpan sementara: %1$s</string>
+    <string name="s92_toast_capture_denied">Izin Screen Capture diperlukan untuk Pointer Mode. Tekan Aktifkan untuk mencoba lagi.</string>
+    <string name="s92_toast_capture_dialog_failed">Dialog izin Screen Capture tidak dapat dibuka. Coba lagi.</string>
 </resources>
