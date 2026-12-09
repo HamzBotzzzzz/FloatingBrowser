@@ -35,6 +35,10 @@ class BubbleView(
     private var downY = 0
     private var dragging = false
 
+    // Sisi dan posisi vertikal (0..1) terakhir yang dipilih pengguna; dipakai setelah rotasi.
+    private var dockRight = true
+    private var yRatio = DEFAULT_Y_RATIO
+
     init {
         setBackgroundResource(R.drawable.bg_bubble)
         LayoutInflater.from(context).inflate(R.layout.view_bubble, this, true)
@@ -96,6 +100,11 @@ class BubbleView(
         val centerX = params.x + params.width / 2
         val targetX = if (centerX < (area.left + area.right) / 2) area.left else maxX
 
+        // Ingat pilihan pengguna untuk dipulihkan setelah perubahan orientasi.
+        dockRight = targetX != area.left
+        val span = maxY - area.top
+        yRatio = if (span > 0) (params.y - area.top) / span.toFloat() else 0f
+
         snapAnimator?.cancel()
         if (!animate || params.x == targetX) {
             params.x = targetX
@@ -114,6 +123,20 @@ class BubbleView(
         }
     }
 
+    /**
+     * Pasang ulang bubble ke tepi (kiri/kanan) dan posisi vertikal proporsional yang terakhir
+     * dipilih, memakai batas layar saat ini. Dipakai setelah rotasi atau window ditutup.
+     */
+    fun restorePosition() {
+        snapAnimator?.cancel()
+        val area = usableBounds(windowManager, resources)
+        val maxX = maxOf(area.left, area.right - params.width)
+        val maxY = maxOf(area.top, area.bottom - params.height)
+        params.x = if (dockRight) maxX else area.left
+        params.y = (area.top + yRatio * (maxY - area.top)).roundToInt().coerceIn(area.top, maxY)
+        applyLayout()
+    }
+
     private fun applyLayout() {
         if (!isAttachedToWindow) return
         try {
@@ -130,6 +153,7 @@ class BubbleView(
     }
 
     private companion object {
-        const val SNAP_DURATION_MS = 180L
+        const val SNAP_DURATION_MS = 200L
+        const val DEFAULT_Y_RATIO = 0.3f
     }
 }

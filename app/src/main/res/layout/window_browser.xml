@@ -135,11 +135,11 @@
     <!-- Handle resize pojok kanan bawah -->
     <ImageView
         android:id="@+id/resize_handle"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:layout_gravity="bottom|end"
         android:contentDescription="@string/desc_resize"
-        android:padding="6dp"
+        android:padding="8dp"
         android:src="@drawable/ic_resize" />
 
 </merge>

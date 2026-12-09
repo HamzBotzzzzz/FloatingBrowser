@@ -73,6 +73,20 @@ class BrowserWindow(
     private var downH = 0
     private var gestureBounds = Rect()
 
+    // Ukuran & posisi pilihan pengguna. Dipakai ulang setelah rotasi/minimize supaya window
+    // kembali ke tempat semula bila layar memungkinkan.
+    private var prefX = params.x
+    private var prefY = params.y
+    private var prefW = params.width
+    private var prefH = params.height
+
+    // Satu updateViewLayout per frame saat drag/resize.
+    private var layoutScheduled = false
+    private val layoutRunnable = Runnable {
+        layoutScheduled = false
+        applyLayout()
+    }
+
     // Fokus dinamis.
     private var windowFocusable = false
     private var pendingKeyboardView: View? = null
@@ -145,16 +159,19 @@ class BrowserWindow(
         webView.onPause()
     }
 
-    /** Pastikan ukuran dan posisi window berada di dalam layar (rotasi, minimize lama, dll). */
+    /**
+     * Pasang ukuran/posisi pilihan pengguna ke batas layar saat ini (rotasi, minimize, dll).
+     * Idempotent: aman dipanggil berulang. WebView tidak disentuh, hanya di-layout ulang.
+     */
     fun fitToScreen() {
         imeShifted = false
         val b = usableBounds(windowManager, resources)
         val maxW = b.width()
         val maxH = b.height()
-        params.width = params.width.coerceIn(minOf(dp(MIN_WIDTH_DP), maxW), maxW)
-        params.height = params.height.coerceIn(minOf(dp(MIN_HEIGHT_DP), maxH), maxH)
-        params.x = clamp(params.x, b.left, b.right - params.width)
-        params.y = clamp(params.y, b.top, b.bottom - params.height)
+        params.width = prefW.coerceIn(minOf(dp(MIN_WIDTH_DP), maxW), maxW)
+        params.height = prefH.coerceIn(minOf(dp(MIN_HEIGHT_DP), maxH), maxH)
+        params.x = clamp(prefX, b.left, b.right - params.width)
+        params.y = clamp(prefY, b.top, b.bottom - params.height)
         applyLayout()
     }
 
@@ -163,6 +180,7 @@ class BrowserWindow(
      * Setelah ini service harus melepas window dari WindowManager, lalu memanggil webView.destroy().
      */
     fun prepareForRemoval() {
+        removeCallbacks(layoutRunnable)
         removeCallbacks(focusReleaseRunnable)
         pendingKeyboardView = null
         webView.stopLoading()
@@ -386,10 +404,15 @@ class BrowserWindow(
                         (downY + (event.rawY - downRawY)).roundToInt(),
                         gestureBounds.top, gestureBounds.bottom - params.height
                     )
-                    applyLayout()
+                    prefX = params.x
+                    prefY = params.y
+                    scheduleLayout()
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    finishGesture()
+                    true
+                }
                 else -> false
             }
         }
@@ -409,13 +432,32 @@ class BrowserWindow(
                     val minH = minOf(dp(MIN_HEIGHT_DP), maxH)
                     params.width = (downW + (event.rawX - downRawX)).roundToInt().coerceIn(minW, maxW)
                     params.height = (downH + (event.rawY - downRawY)).roundToInt().coerceIn(minH, maxH)
-                    applyLayout()
+                    prefW = params.width
+                    prefH = params.height
+                    scheduleLayout()
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    finishGesture()
+                    true
+                }
                 else -> false
             }
         }
+    }
+
+    /** Gabungkan perubahan layout ke satu update per frame agar drag/resize halus. */
+    private fun scheduleLayout() {
+        if (layoutScheduled) return
+        layoutScheduled = true
+        postOnAnimation(layoutRunnable)
+    }
+
+    /** Jatuhkan update yang tertunda dan terapkan posisi/ukuran akhir sekarang juga. */
+    private fun finishGesture() {
+        removeCallbacks(layoutRunnable)
+        layoutScheduled = false
+        applyLayout()
     }
 
     private fun beginGesture(event: MotionEvent) {
@@ -571,21 +613,23 @@ class BrowserWindow(
     private fun dp(value: Int) = (value * density).roundToInt()
 
     override fun onDetachedFromWindow() {
+        removeCallbacks(layoutRunnable)
         removeCallbacks(focusReleaseRunnable)
         super.onDetachedFromWindow()
     }
 
     companion object {
-        private const val WIDTH_DP = 320
-        private const val HEIGHT_DP = 480
+        private const val WIDTH_DP = 300
+        private const val HEIGHT_DP = 380
+        // Header 36 + toolbar 42 + progress 3 = 81dp; sisanya untuk WebView.
         private const val MIN_WIDTH_DP = 240
-        private const val MIN_HEIGHT_DP = 300
+        private const val MIN_HEIGHT_DP = 220
         private const val MARGIN_DP = 8
         private const val CORNER_RADIUS_DP = 14
         private const val FOCUS_RELEASE_DELAY_MS = 1500L
         private const val FOCUS_POLL_MS = 1000L
 
-        /** Parameter awal: 320x480dp (diperkecil bila layar kecil), di tengah area aman. */
+        /** Parameter awal: 300x380dp (diperkecil bila layar kecil), di tengah area aman. */
         fun createParams(windowManager: WindowManager, resources: Resources): WindowManager.LayoutParams {
             val d = resources.displayMetrics.density
             val b = usableBounds(windowManager, resources)

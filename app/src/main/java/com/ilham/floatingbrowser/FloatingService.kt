@@ -87,8 +87,15 @@ class FloatingService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // Rotasi: hitung ulang batas layar dan pastikan bubble & window tetap di dalamnya.
-        bubble?.let { view -> view.post { view.snapToEdge(animate = false) } }
-        browserWindow?.let { window -> window.post { window.fitToScreen() } }
+        // WebView tidak dibuat ulang. Dipanggil lagi sebentar kemudian karena sebagian perangkat
+        // memperbarui ukuran layar sedikit terlambat; kedua pemanggilan idempotent.
+        mainHandler.post { refitToScreen() }
+        mainHandler.postDelayed({ refitToScreen() }, REFIT_DELAY_MS)
+    }
+
+    private fun refitToScreen() {
+        bubble?.restorePosition()
+        browserWindow?.fitToScreen()
     }
 
     override fun onDestroy() {
@@ -197,7 +204,7 @@ class FloatingService : Service() {
         browserWindow?.hide()
         bubble?.let { view ->
             view.visibility = View.VISIBLE
-            view.snapToEdge(animate = false)
+            view.restorePosition()
         }
     }
 
@@ -205,7 +212,7 @@ class FloatingService : Service() {
         destroyBrowser()
         bubble?.let { view ->
             view.visibility = View.VISIBLE
-            view.snapToEdge(animate = false)
+            view.restorePosition()
         }
     }
 
@@ -284,6 +291,7 @@ class FloatingService : Service() {
         private const val CHANNEL_ID = "floating_service"
         private const val NOTIFICATION_ID = 1
         private const val BUBBLE_SIZE_DP = 52
+        private const val REFIT_DELAY_MS = 300L
 
         /** True selama service hidup. Hanya dibaca/ditulis dari main thread. */
         @Volatile
