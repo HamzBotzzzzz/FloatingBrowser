@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.content.Context.INPUT_METHOD_SERVICE
@@ -38,7 +39,7 @@ class OcrPreviewWindow(
             setPadding(dp(20), dp(20), dp(20), dp(18))
             background = rounded(0xFF171B22.toInt(), dp(20).toFloat(), 0xFF303945.toInt())
         }
-        addView(card, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+        addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
             topMargin = dp(12); bottomMargin = dp(12)
         })
 
@@ -76,9 +77,9 @@ class OcrPreviewWindow(
         }
         val scroll = ScrollView(context).apply {
             isFillViewport = true
-            addView(editor, ScrollView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(editor, ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        card.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
+        card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(16) })
 
         val cancel = makeButton("CANCEL", false).apply { setOnClickListener { hideKeyboard(); onCancel() } }
         val scan = makeButton("SCAN AGAIN", false).apply { setOnClickListener { hideKeyboard(); onScanAgain() } }
@@ -93,7 +94,7 @@ class OcrPreviewWindow(
         actions.addView(cancel, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
         actions.addView(scan, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6); marginEnd = dp(6) })
         actions.addView(next, LinearLayout.LayoutParams(0, dp(46), 1.35f).apply { marginStart = dp(6) })
-        card.addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        card.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
     }
 
     fun text(): String = editor.text?.toString().orEmpty()
