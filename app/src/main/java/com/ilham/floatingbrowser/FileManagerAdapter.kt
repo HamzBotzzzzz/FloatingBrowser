@@ -1,7 +1,6 @@
 package com.ilham.floatingbrowser
 
 import android.content.Context
-import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.view.LayoutInflater
@@ -10,17 +9,12 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.TextView
+import java.io.File
 import java.util.Date
 
-/**
- * Satu baris di File Manager: folder atau file.
- * [uri] adalah URI dokumen (content://) yang aman dibaca lewat ContentResolver.
- * [treeUri] dan [docId] dipakai untuk menelusuri isi folder.
- */
+/** Satu baris di File Manager: folder atau file. [mime] kosong untuk folder atau ekstensi tak dikenal. */
 class FileEntry(
-    val treeUri: Uri,
-    val docId: String,
-    val uri: Uri,
+    val file: File,
     val name: String,
     val mime: String,
     val size: Long,

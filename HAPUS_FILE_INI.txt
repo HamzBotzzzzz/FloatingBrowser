@@ -1,2 +1,0 @@
-Hapus file ini dari project (sudah digantikan oleh FolderAccessActivity.kt):
-app/src/main/java/com/ilham/floatingbrowser/FilePickerActivity.kt

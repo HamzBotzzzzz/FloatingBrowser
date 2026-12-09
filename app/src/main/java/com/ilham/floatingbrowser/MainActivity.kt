@@ -19,6 +19,8 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var activateButton: Button
     private lateinit var stopButton: Button
+    private lateinit var storageText: TextView
+    private lateinit var storageButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,11 +29,14 @@ class MainActivity : Activity() {
         statusText = findViewById(R.id.status_text)
         activateButton = findViewById(R.id.btn_activate)
         stopButton = findViewById(R.id.btn_stop)
+        storageText = findViewById(R.id.storage_text)
+        storageButton = findViewById(R.id.btn_storage)
 
         showLogoIfAvailable()
 
         activateButton.setOnClickListener { onActivateClicked() }
         stopButton.setOnClickListener { stopFloatingService() }
+        storageButton.setOnClickListener { onStorageClicked() }
     }
 
     /**
@@ -58,6 +63,8 @@ class MainActivity : Activity() {
             stopFloatingService()
         }
         updateUi()
+        // Status izin diperiksa ulang setiap kembali dari pengaturan.
+        updateStorageUi()
     }
 
     override fun onStop() {
@@ -97,6 +104,10 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_STORAGE) {
+            updateStorageUi()
+            return
+        }
         if (requestCode != REQUEST_NOTIFICATIONS) return
 
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
@@ -105,6 +116,26 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.toast_no_notification, Toast.LENGTH_LONG).show()
         }
         startFloatingService()
+    }
+
+    /** Hanya dipanggil dari tombol: halaman pengaturan tidak pernah dibuka otomatis. */
+    private fun onStorageClicked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!StorageAccess.openSettings(this)) {
+                Toast.makeText(this, R.string.toast_settings_failed, Toast.LENGTH_LONG).show()
+            }
+        } else {
+            requestPermissions(
+                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                REQUEST_STORAGE
+            )
+        }
+    }
+
+    private fun updateStorageUi() {
+        val granted = StorageAccess.hasAccess(this)
+        storageText.setText(if (granted) R.string.storage_granted else R.string.storage_needed)
+        storageButton.visibility = if (granted) View.GONE else View.VISIBLE
     }
 
     private fun startFloatingService() {
@@ -124,5 +155,6 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_NOTIFICATIONS = 1001
+        const val REQUEST_STORAGE = 1002
     }
 }

@@ -1,16 +1,14 @@
 package com.ilham.floatingbrowser
 
 import android.annotation.SuppressLint
-import android.content.ContentResolver
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.content.res.Resources
-import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -24,6 +22,8 @@ import android.widget.ImageButton
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -34,11 +34,10 @@ import kotlin.math.roundToInt
  * Seperti BrowserWindow, view ini tidak menambah/menghapus dirinya dari WindowManager;
  * itu tugas FloatingService.
  *
- * Akses file memakai Storage Access Framework: hanya folder yang sudah diizinkan pengguna
- * (lihat [FolderAccess]) yang bisa ditelusuri, semuanya lewat ContentResolver.
- * Memuat isi folder dilakukan di thread latar agar tidak membekukan UI.
+ * Selalu dibuka di root shared storage (/storage/emulated/0) dan menelusuri folder lewat File API
+ * (butuh izin "Akses semua file", lihat [StorageAccess]). Pembacaan folder dilakukan di thread latar.
  *
- * Memilih satu file memanggil [onPick] dengan URI dokumen yang sudah diperiksa bisa dibaca.
+ * Memilih satu file memanggil [onPick] dengan File yang sudah diperiksa bisa dibaca.
  * Tombol Close memanggil [onCancel]. Window ini tidak pernah menyelesaikan callback upload sendiri.
  */
 @SuppressLint("ClickableViewAccessibility")
@@ -47,19 +46,20 @@ class FileManagerWindow(
     private val windowManager: WindowManager,
     val params: WindowManager.LayoutParams,
     private var request: UploadBridge.Request,
-    restoreStack: List<FileManagerWindow.Location>,
-    private val onPick: (Uri) -> Unit,
+    private val onPick: (File) -> Unit,
     private val onCancel: () -> Unit,
-    private val onAddFolder: () -> Unit
+    private val onOpenSettings: () -> Unit
 ) : FrameLayout(context) {
 
-    /** Satu tingkat navigasi: folder di dalam pohon [treeUri]. */
-    class Location(val treeUri: Uri, val docId: String, val title: String)
+    private enum class Status { OK, NO_PERMISSION, RESTRICTED, UNREADABLE }
+
+    private class Listing(val status: Status, val entries: List<FileEntry>)
 
     private val density = resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val adapter = FileManagerAdapter(context)
+    private val appContext: Context = context.applicationContext ?: context
 
     private val header: View
     private val upButton: ImageButton
@@ -67,15 +67,13 @@ class FileManagerWindow(
     private val list: ListView
     private val messageBox: View
     private val messageText: TextView
-    private val messageAddButton: Button
+    private val messageAction: Button
     private val resizeHandle: View
 
-    // Navigasi. Stack kosong = daftar folder yang diizinkan.
-    private val stack = ArrayList<Location>(restoreStack)
+    private val root: File = StorageAccess.root()
+    private var currentDir: File = root
     private var rawEntries: List<FileEntry> = emptyList()
-    private var showingRoots = true
-    private var loadError = false
-    private var autoOpenPending = restoreStack.isEmpty()
+    private var status = Status.OK
 
     // Pemuatan latar belakang: hasil basi (generation lama) dibuang.
     private var generation = 0
@@ -113,7 +111,7 @@ class FileManagerWindow(
         list = findViewById(R.id.fm_list)
         messageBox = findViewById(R.id.fm_message_box)
         messageText = findViewById(R.id.fm_message_text)
-        messageAddButton = findViewById(R.id.fm_message_add)
+        messageAction = findViewById(R.id.fm_message_action)
         resizeHandle = findViewById(R.id.fm_resize_handle)
 
         val radius = CORNER_RADIUS_DP * density
@@ -130,8 +128,8 @@ class FileManagerWindow(
         }
 
         findViewById<View>(R.id.fm_btn_close).setOnClickListener { onCancel() }
-        findViewById<View>(R.id.fm_btn_add_folder).setOnClickListener { onAddFolder() }
-        messageAddButton.setOnClickListener { onAddFolder() }
+        findViewById<View>(R.id.fm_btn_refresh).setOnClickListener { refresh() }
+        messageAction.setOnClickListener { onOpenSettings() }
         upButton.setOnClickListener { goUp() }
 
         setupHeaderDrag()
@@ -148,23 +146,10 @@ class FileManagerWindow(
         applyFilter()
     }
 
-    /** Dipanggil setelah pengguna menambah folder. Daftar dimuat ulang. */
-    fun onFolderGranted() {
-        autoOpenPending = stack.isEmpty()
-        refresh()
-    }
-
     fun show() {
         fitToScreen()
         visibility = VISIBLE
     }
-
-    /** Sembunyikan sementara (mis. saat pemilih folder sistem terbuka). */
-    fun hide() {
-        visibility = GONE
-    }
-
-    fun currentStack(): List<Location> = ArrayList(stack)
 
     /** Posisi dan ukuran terakhir pilihan pengguna, untuk dipakai saat dibuka lagi. */
     fun geometry(): Rect = Rect(prefX, prefY, prefX + prefW, prefY + prefH)
@@ -198,15 +183,18 @@ class FileManagerWindow(
 
     // ---------------------------------------------------------------- Navigasi
 
+    private fun atRoot(): Boolean = currentDir.path == root.path
+
     private fun goUp() {
-        if (stack.isEmpty()) return
-        stack.removeAt(stack.lastIndex)
+        if (atRoot()) return
+        val parent = currentDir.parentFile
+        currentDir = if (parent == null || parent.path.length < root.path.length) root else parent
         refresh()
     }
 
     private fun onEntryClicked(entry: FileEntry) {
         if (entry.isDir) {
-            stack.add(Location(entry.treeUri, entry.docId, entry.name))
+            currentDir = entry.file
             refresh()
         } else {
             pick(entry)
@@ -214,22 +202,21 @@ class FileManagerWindow(
     }
 
     private fun updatePathBar() {
-        pathText.text = if (stack.isEmpty()) {
-            context.getString(R.string.fm_path_roots)
+        pathText.text = if (atRoot()) {
+            context.getString(R.string.fm_root_label, currentDir.path)
         } else {
-            stack.joinToString(PATH_SEPARATOR) { it.title }
+            currentDir.path
         }
-        val canGoUp = stack.isNotEmpty()
+        val canGoUp = !atRoot()
         upButton.isEnabled = canGoUp
         upButton.alpha = if (canGoUp) 1f else 0.35f
     }
 
-    /** Muat ulang isi lokasi saat ini di thread latar. */
+    /** Muat ulang isi folder saat ini di thread latar. Juga memeriksa ulang status izin. */
     private fun refresh() {
         if (disposed) return
         val gen = ++generation
-        val top = stack.lastOrNull()
-        val resolver = context.contentResolver
+        val dir = currentDir
 
         updatePathBar()
         adapter.submit(emptyList())
@@ -237,13 +224,13 @@ class FileManagerWindow(
 
         try {
             executor.execute {
-                val result: List<FileEntry>? = try {
-                    if (top == null) loadRoots(resolver) else loadChildren(resolver, top)
+                val result = try {
+                    load(dir)
                 } catch (e: Exception) {
-                    null
+                    Listing(Status.UNREADABLE, emptyList())
                 }
                 handler.post {
-                    if (!disposed && gen == generation) onLoaded(top == null, result)
+                    if (!disposed && gen == generation) onLoaded(result)
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -251,47 +238,38 @@ class FileManagerWindow(
         }
     }
 
-    private fun onLoaded(isRoots: Boolean, result: List<FileEntry>?) {
-        showingRoots = isRoots
-        loadError = result == null
-        rawEntries = result ?: emptyList()
-
-        // Hanya satu folder diizinkan: langsung dibuka, seperti membuka "/sdcard/" langsung.
-        if (isRoots && autoOpenPending) {
-            autoOpenPending = false
-            if (rawEntries.size == 1) {
-                val only = rawEntries[0]
-                stack.add(Location(only.treeUri, only.docId, only.name))
-                refresh()
-                return
-            }
-        }
-
+    private fun onLoaded(result: Listing) {
+        status = result.status
+        rawEntries = result.entries
         applyFilter()
         list.setSelection(0)
     }
 
     /** Terapkan filter acceptTypes pada hasil yang sudah dimuat (tidak membaca ulang folder). */
     private fun applyFilter() {
-        val visible: List<FileEntry> = when {
-            loadError -> emptyList()
-            showingRoots -> rawEntries
-            else -> rawEntries.filter { it.isDir || matchesRequest(it) }
+        val visible = if (status == Status.OK) {
+            rawEntries.filter { it.isDir || matchesRequest(it) }
+        } else {
+            emptyList()
         }
         adapter.submit(visible)
 
         when {
-            loadError -> showMessage(context.getString(R.string.fm_error_open), showingRoots)
+            status == Status.NO_PERMISSION ->
+                showMessage(context.getString(R.string.fm_error_permission), true)
+            status == Status.RESTRICTED ->
+                showMessage(context.getString(R.string.fm_error_restricted), false)
+            status == Status.UNREADABLE ->
+                showMessage(context.getString(R.string.fm_error_open), false)
             visible.isNotEmpty() -> messageBox.visibility = GONE
-            showingRoots -> showMessage(context.getString(R.string.fm_no_folders), true)
             rawEntries.isEmpty() -> showMessage(context.getString(R.string.fm_empty_folder), false)
             else -> showMessage(context.getString(R.string.fm_no_match), false)
         }
     }
 
-    private fun showMessage(text: String, showAddButton: Boolean) {
+    private fun showMessage(text: String, showAction: Boolean) {
         messageText.text = text
-        messageAddButton.visibility = if (showAddButton) VISIBLE else GONE
+        messageAction.visibility = if (showAction) VISIBLE else GONE
         messageBox.visibility = VISIBLE
     }
 
@@ -300,18 +278,10 @@ class FileManagerWindow(
     private fun matchesRequest(entry: FileEntry): Boolean {
         val types = request.mimeTypes
         if (types.isEmpty() || types.contains("*/*")) return true
-        val mime = effectiveMime(entry)
+        val mime = entry.mime.lowercase()
         return types.any { type ->
             if (type.endsWith("/*")) mime.startsWith(type.dropLast(1)) else type == mime
         }
-    }
-
-    /** Sebagian provider melaporkan application/octet-stream; tipe ditebak dari ekstensi. */
-    private fun effectiveMime(entry: FileEntry): String {
-        val mime = entry.mime.lowercase()
-        if (mime.isNotBlank() && mime != "application/octet-stream") return mime
-        val ext = entry.name.substringAfterLast('.', "").lowercase()
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: mime
     }
 
     /**
@@ -321,15 +291,14 @@ class FileManagerWindow(
     private fun pick(entry: FileEntry) {
         if (picking || disposed) return
         picking = true
-        val resolver = context.contentResolver
         try {
             executor.execute {
-                val readable = canRead(resolver, entry.uri)
+                val readable = canRead(entry.file)
                 handler.post {
                     if (disposed) return@post
                     picking = false
                     if (readable) {
-                        onPick(entry.uri)
+                        onPick(entry.file)
                     } else {
                         Toast.makeText(context, R.string.fm_error_file, Toast.LENGTH_SHORT).show()
                         refresh()
@@ -341,9 +310,9 @@ class FileManagerWindow(
         }
     }
 
-    private fun canRead(resolver: ContentResolver, uri: Uri): Boolean {
+    private fun canRead(file: File): Boolean {
         return try {
-            resolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+            file.isFile && FileInputStream(file).use { true }
         } catch (e: Exception) {
             false
         }
@@ -351,67 +320,52 @@ class FileManagerWindow(
 
     // ---------------------------------------------------------------- Membaca folder (thread latar)
 
-    private fun loadRoots(resolver: ContentResolver): List<FileEntry> {
-        return FolderAccess.roots(resolver)
-            .map { root ->
-                val docUri = DocumentsContract.buildDocumentUriUsingTree(root.treeUri, root.docId)
-                val name = queryDisplayName(resolver, docUri)
-                    ?: root.docId.substringAfterLast(':').substringAfterLast('/').ifBlank { root.docId }
-                FileEntry(
-                    root.treeUri, root.docId, docUri, name,
-                    DocumentsContract.Document.MIME_TYPE_DIR, -1L, 0L, true
-                )
-            }
-            .sortedBy { it.name.lowercase() }
-    }
+    private fun load(dir: File): Listing {
+        if (!StorageAccess.hasAccess(appContext)) return Listing(Status.NO_PERMISSION, emptyList())
+        if (isRestricted(dir)) return Listing(Status.RESTRICTED, emptyList())
 
-    private fun queryDisplayName(resolver: ContentResolver, docUri: Uri): String? {
-        return try {
-            resolver.query(
-                docUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-                null, null, null
-            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        } catch (e: Exception) {
+        val children: Array<File>? = try {
+            dir.listFiles()
+        } catch (e: SecurityException) {
             null
         }
+        if (children == null) return Listing(Status.UNREADABLE, emptyList())
+
+        val entries = ArrayList<FileEntry>(children.size)
+        for (child in children) {
+            val name = child.name
+            if (name.startsWith(".")) continue // file/folder tersembunyi
+            val isDir = child.isDirectory
+            if (!isDir && !child.isFile) continue
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val mime = if (isDir) "" else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext).orEmpty()
+            entries.add(
+                FileEntry(
+                    file = child,
+                    name = name,
+                    mime = mime,
+                    size = if (isDir) -1L else child.length(),
+                    modified = child.lastModified(),
+                    isDir = isDir
+                )
+            )
+        }
+        entries.sortWith(compareBy<FileEntry>({ !it.isDir }, { it.name.lowercase() }))
+        return Listing(Status.OK, entries)
     }
 
-    /** Mengembalikan null bila folder tidak bisa dibuka (izin dicabut, folder dihapus, dll). */
-    private fun loadChildren(resolver: ContentResolver, location: Location): List<FileEntry>? {
-        val childrenUri =
-            DocumentsContract.buildChildDocumentsUriUsingTree(location.treeUri, location.docId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED
-        )
-        val entries = ArrayList<FileEntry>()
-        val cursor = resolver.query(childrenUri, projection, null, null, null) ?: return null
-        cursor.use { c ->
-            while (c.moveToNext()) {
-                val docId = c.getString(0) ?: continue
-                val name = c.getString(1) ?: continue
-                val mime = c.getString(2).orEmpty()
-                val size = if (c.isNull(3)) -1L else c.getLong(3)
-                val modified = if (c.isNull(4)) 0L else c.getLong(4)
-                entries.add(
-                    FileEntry(
-                        location.treeUri,
-                        docId,
-                        DocumentsContract.buildDocumentUriUsingTree(location.treeUri, docId),
-                        name,
-                        mime,
-                        size,
-                        modified,
-                        mime == DocumentsContract.Document.MIME_TYPE_DIR
-                    )
-                )
-            }
+    /**
+     * Android 11+ memblokir Android/data dan Android/obb dari File API, termasuk untuk aplikasi
+     * dengan "Akses semua file". Tanpa pengecekan ini, folder tersebut tampak seperti kosong.
+     */
+    private fun isRestricted(dir: File): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val path = dir.path
+        val androidDir = File(root, "Android").path
+        return RESTRICTED_SUBDIRS.any { sub ->
+            val blocked = "$androidDir/$sub"
+            path == blocked || path.startsWith("$blocked/")
         }
-        return entries.sortedWith(compareBy<FileEntry>({ !it.isDir }, { it.name.lowercase() }))
     }
 
     // ---------------------------------------------------------------- Drag header & resize
@@ -523,7 +477,7 @@ class FileManagerWindow(
         private const val MARGIN_DP = 8
         private const val OFFSET_DP = 32
         private const val CORNER_RADIUS_DP = 14
-        private const val PATH_SEPARATOR = " › "
+        private val RESTRICTED_SUBDIRS = listOf("data", "obb")
 
         /**
          * Parameter awal: 280x380dp (diperkecil bila layar kecil), sedikit bergeser dari tengah

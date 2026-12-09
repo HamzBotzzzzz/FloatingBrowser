@@ -6,6 +6,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!--
+        File Manager menelusuri /storage/emulated/0 langsung lewat File API.
+        Android 11+ : MANAGE_EXTERNAL_STORAGE ("Akses semua file"), diberikan pengguna di pengaturan.
+        Android 10- : READ_EXTERNAL_STORAGE (izin runtime biasa).
+    -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
@@ -23,18 +33,13 @@
         </activity>
 
         <!--
-            Relay transparan tanpa UI, hanya untuk membuka pemilih FOLDER milik sistem
-            (ACTION_OPEN_DOCUMENT_TREE) agar File Manager mendapat akses folder.
-            Bukan layar pemilihan file; file dipilih di FileManagerWindow (floating window).
-            Tidak butuh izin storage dan tidak memakai MANAGE_EXTERNAL_STORAGE.
+            Menyajikan file dari shared storage ke WebView sebagai content:// (hanya baca).
+            Tidak diekspor: WebView berjalan di proses aplikasi ini.
         -->
-        <activity
-            android:name=".FolderAccessActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <provider
+            android:name=".UploadFileProvider"
+            android:authorities="${applicationId}.uploadfiles"
+            android:exported="false" />
 
         <!--
             Dengan targetSdk 33, android:foregroundServiceType belum wajib.

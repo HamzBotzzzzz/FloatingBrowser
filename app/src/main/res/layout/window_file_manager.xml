@@ -29,14 +29,14 @@
                 android:textStyle="bold" />
 
             <ImageButton
-                android:id="@+id/fm_btn_add_folder"
+                android:id="@+id/fm_btn_refresh"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/fm_add_folder"
+                android:contentDescription="@string/fm_refresh_desc"
                 android:padding="8dp"
                 android:scaleType="fitCenter"
-                android:src="@drawable/fm_ic_add_folder" />
+                android:src="@drawable/fm_ic_refresh" />
 
             <ImageButton
                 android:id="@+id/fm_btn_close"
@@ -109,12 +109,12 @@
                     android:textSize="13sp" />
 
                 <Button
-                    android:id="@+id/fm_message_add"
+                    android:id="@+id/fm_message_action"
                     style="?android:attr/buttonStyleSmall"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="@string/fm_add_folder"
+                    android:text="@string/fm_btn_open_settings"
                     android:visibility="gone" />
             </LinearLayout>
         </FrameLayout>
