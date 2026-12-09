@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
@@ -16,14 +17,23 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.ContextThemeWrapper
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.webkit.WebView
 import android.widget.Toast
 import kotlin.math.roundToInt
 
 /**
- * Foreground service yang memiliki floating bubble.
+ * Foreground service yang memiliki floating bubble, jendela browser, dan satu-satunya WebView.
  * Hanya ada satu instance service; memanggil start berulang kali tidak membuat bubble ganda.
+ *
+ * Siklus browser:
+ *  - Tap bubble pertama kali -> WebView + BrowserWindow dibuat (sekali).
+ *  - Minimize                -> window disembunyikan, WebView tetap hidup, bubble kembali.
+ *  - Tap bubble lagi         -> window yang sama ditampilkan, halaman tidak berubah.
+ *  - Close / service berhenti -> WebView dihancurkan. Tap bubble berikutnya membuat yang baru.
  */
 class FloatingService : Service() {
 
@@ -31,6 +41,8 @@ class FloatingService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var bubble: BubbleView? = null
+    private var browserWindow: BrowserWindow? = null
+    private var webView: WebView? = null
     private var appOps: AppOpsManager? = null
 
     // Dipanggil ketika izin overlay diubah (misalnya dicabut dari Pengaturan saat bubble aktif).
@@ -74,14 +86,16 @@ class FloatingService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Rotasi: hitung ulang batas layar dan pastikan bubble tetap di dalamnya.
+        // Rotasi: hitung ulang batas layar dan pastikan bubble & window tetap di dalamnya.
         bubble?.let { view -> view.post { view.snapToEdge(animate = false) } }
+        browserWindow?.let { window -> window.post { window.fitToScreen() } }
     }
 
     override fun onDestroy() {
         appOps?.stopWatchingMode(overlayOpListener)
         appOps = null
         mainHandler.removeCallbacksAndMessages(null)
+        destroyBrowser()
         removeBubble()
         isRunning = false
         stateListener?.invoke()
@@ -89,6 +103,8 @@ class FloatingService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // ---------------------------------------------------------------- Bubble
 
     private fun showBubble(): Boolean {
         val size = (BUBBLE_SIZE_DP * resources.displayMetrics.density).roundToInt()
@@ -130,8 +146,87 @@ class FloatingService : Service() {
     }
 
     private fun onBubbleTap() {
-        Toast.makeText(this, R.string.toast_ready, Toast.LENGTH_SHORT).show()
+        openBrowser()
     }
+
+    // ---------------------------------------------------------------- Browser
+
+    private fun openBrowser() {
+        val window = browserWindow ?: createBrowser() ?: return
+        bubble?.visibility = View.GONE
+        window.show()
+    }
+
+    /** Dibuat sekali; dipakai ulang sampai ditutup. Mengembalikan null jika gagal. */
+    private fun createBrowser(): BrowserWindow? {
+        // Context bertema agar EditText/WebView punya tema yang benar di luar Activity.
+        val themed: Context = ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar)
+
+        val web = try {
+            WebView(themed)
+        } catch (e: RuntimeException) {
+            // Mis. Android System WebView sedang diperbarui/dinonaktifkan.
+            Log.w(TAG, "WebView tidak tersedia", e)
+            Toast.makeText(this, R.string.toast_webview_unavailable, Toast.LENGTH_LONG).show()
+            return null
+        }
+
+        val params = BrowserWindow.createParams(windowManager, resources)
+        val window = BrowserWindow(
+            themed, windowManager, params, web,
+            onMinimize = { minimizeBrowser() },
+            onClose = { mainHandler.post { closeBrowser() } }
+        )
+
+        try {
+            windowManager.addView(window, params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Gagal menampilkan jendela browser", e)
+            window.prepareForRemoval()
+            web.destroy()
+            return null
+        }
+
+        webView = web
+        browserWindow = window
+        window.loadStartPage()
+        return window
+    }
+
+    private fun minimizeBrowser() {
+        browserWindow?.hide()
+        bubble?.let { view ->
+            view.visibility = View.VISIBLE
+            view.snapToEdge(animate = false)
+        }
+    }
+
+    private fun closeBrowser() {
+        destroyBrowser()
+        bubble?.let { view ->
+            view.visibility = View.VISIBLE
+            view.snapToEdge(animate = false)
+        }
+    }
+
+    /** Urutan penting: lepas WebView dari hierarki, lepas window, baru destroy(). */
+    private fun destroyBrowser() {
+        val window = browserWindow ?: return
+        val web = webView
+        browserWindow = null
+        webView = null
+
+        window.releaseFocus()
+        window.prepareForRemoval()
+        try {
+            windowManager.removeViewImmediate(window)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Jendela browser sudah tidak terpasang", e)
+        }
+        web?.destroy()
+    }
+
+    // ---------------------------------------------------------------- Izin & notifikasi
 
     private fun watchOverlayPermission() {
         val manager = getSystemService(AppOpsManager::class.java) ?: return

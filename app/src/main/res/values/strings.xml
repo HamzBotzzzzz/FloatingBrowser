@@ -12,6 +12,7 @@
     <string name="toast_need_overlay">Izinkan tampil di atas aplikasi lain, lalu kembali ke aplikasi ini.</string>
     <string name="toast_no_notification">Notifikasi dimatikan. Gunakan tombol Matikan di aplikasi untuk menghentikan bubble.</string>
     <string name="toast_ready">Floating Browser siap</string>
+    <string name="toast_webview_unavailable">WebView tidak tersedia. Periksa Android System WebView di Play Store.</string>
 
     <string name="channel_name">Floating Browser</string>
     <string name="notif_title">Floating Browser aktif</string>
@@ -19,4 +20,14 @@
     <string name="action_stop">Matikan</string>
 
     <string name="bubble_description">Floating Browser</string>
+
+    <string name="address_hint">Cari atau ketik alamat</string>
+    <string name="desc_minimize">Minimize</string>
+    <string name="desc_close">Tutup browser</string>
+    <string name="desc_back">Kembali</string>
+    <string name="desc_forward">Maju</string>
+    <string name="desc_refresh">Muat ulang</string>
+    <string name="desc_resize">Ubah ukuran jendela</string>
+    <string name="error_load">Halaman tidak dapat dimuat.\n%1$s</string>
+    <string name="error_ssl">Sertifikat keamanan situs tidak valid. Halaman diblokir.</string>
 </resources>
