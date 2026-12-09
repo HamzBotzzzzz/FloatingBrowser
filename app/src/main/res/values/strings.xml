@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Floating Browser</string>
+    <string name="main_title">Floating Browser</string>
+    <string name="main_subtitle">Fondasi project siap. Fitur floating browser ditambahkan bertahap.</string>
+    <string name="btn_activate">Aktifkan Floating Browser</string>
+</resources>
