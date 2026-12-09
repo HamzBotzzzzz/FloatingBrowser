@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.ContextThemeWrapper
@@ -44,6 +45,8 @@ class FloatingService : Service() {
     private var browserWindow: BrowserWindow? = null
     private var webView: WebView? = null
     private var appOps: AppOpsManager? = null
+    private val session by lazy { SessionStore(this) }
+    private var lastRecoveryAt = 0L
 
     // Dipanggil ketika izin overlay diubah (misalnya dicabut dari Pengaturan saat bubble aktif).
     private val overlayOpListener = AppOpsManager.OnOpChangedListener { _, _ ->
@@ -182,7 +185,9 @@ class FloatingService : Service() {
         val window = BrowserWindow(
             themed, windowManager, params, web,
             onMinimize = { minimizeBrowser() },
-            onClose = { mainHandler.post { closeBrowser() } }
+            onClose = { mainHandler.post { closeBrowser() } },
+            onUrlChanged = { url -> session.saveUrl(url) },
+            onRendererGone = { recoverBrowser() }
         )
 
         try {
@@ -196,11 +201,15 @@ class FloatingService : Service() {
 
         webView = web
         browserWindow = window
-        window.loadStartPage()
+        // Restore memakai WebView yang sama (tidak lewat sini). Jalur ini hanya untuk WebView baru:
+        // URL tersimpan (mis. setelah process death) atau halaman awal.
+        window.loadStartPage(session.lastUrl())
         return window
     }
 
+    /** Minimize: hanya menyembunyikan window. WebView, riwayat, dan scroll tidak disentuh. */
     private fun minimizeBrowser() {
+        webView?.url?.let { session.saveUrl(it) }
         browserWindow?.hide()
         bubble?.let { view ->
             view.visibility = View.VISIBLE
@@ -208,21 +217,52 @@ class FloatingService : Service() {
         }
     }
 
+    /** Close: WebView dihancurkan dan sesi tersimpan dihapus. Bubble tetap ada. */
     private fun closeBrowser() {
         destroyBrowser()
+        session.clear()
         bubble?.let { view ->
             view.visibility = View.VISIBLE
             view.restorePosition()
         }
     }
 
-    /** Urutan penting: lepas WebView dari hierarki, lepas window, baru destroy(). */
+    /**
+     * WebView rusak (proses renderer mati). Bangun ulang dari URL terakhir; scroll dan form hilang.
+     * Bila terjadi berulang dalam waktu singkat, URL dibuang agar tidak terjebak loop crash.
+     */
+    private fun recoverBrowser() {
+        val window = browserWindow ?: return
+        val wasVisible = window.visibility == View.VISIBLE
+        val now = SystemClock.elapsedRealtime()
+        val repeated = now - lastRecoveryAt < RECOVERY_WINDOW_MS
+        lastRecoveryAt = now
+
+        destroyBrowser()
+        if (repeated) session.clear()
+        Toast.makeText(this, R.string.toast_recovered, Toast.LENGTH_SHORT).show()
+
+        if (wasVisible) {
+            openBrowser()
+        } else {
+            bubble?.let { view ->
+                view.visibility = View.VISIBLE
+                view.restorePosition()
+            }
+        }
+    }
+
+    /**
+     * Urutan penting: simpan URL, lepas WebView dari hierarki, lepas window, baru destroy().
+     * URL tetap tersimpan di sini; closeBrowser() yang menghapusnya.
+     */
     private fun destroyBrowser() {
         val window = browserWindow ?: return
         val web = webView
         browserWindow = null
         webView = null
 
+        web?.url?.let { session.saveUrl(it) }
         window.releaseFocus()
         window.prepareForRemoval()
         try {
@@ -292,6 +332,7 @@ class FloatingService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val BUBBLE_SIZE_DP = 52
         private const val REFIT_DELAY_MS = 300L
+        private const val RECOVERY_WINDOW_MS = 5000L
 
         /** True selama service hidup. Hanya dibaca/ditulis dari main thread. */
         @Volatile

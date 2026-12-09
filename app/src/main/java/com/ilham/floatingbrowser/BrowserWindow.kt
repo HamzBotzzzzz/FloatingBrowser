@@ -13,13 +13,16 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.JsResult
 import android.webkit.JsPromptResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -47,7 +50,9 @@ class BrowserWindow(
     val params: WindowManager.LayoutParams,
     private val webView: WebView,
     private val onMinimize: () -> Unit,
-    private val onClose: () -> Unit
+    private val onClose: () -> Unit,
+    private val onUrlChanged: (String) -> Unit,
+    private val onRendererGone: () -> Unit
 ) : FrameLayout(context) {
 
     private val density = resources.displayMetrics.density
@@ -140,15 +145,21 @@ class BrowserWindow(
 
     // ---------------------------------------------------------------- API untuk service
 
-    fun loadStartPage() {
-        webView.loadUrl(UrlResolver.DEFAULT_URL)
+    /** Dipanggil sekali saat WebView baru dibuat: URL tersimpan, atau halaman awal. */
+    fun loadStartPage(url: String?) {
+        webView.loadUrl(url ?: UrlResolver.DEFAULT_URL)
     }
 
-    /** Tampilkan kembali window dengan WebView yang sama. */
+    /**
+     * Tampilkan kembali window dengan WebView yang sama. Tidak ada loadUrl/reload di sini:
+     * halaman, scroll, form, dan riwayat Back/Forward tetap seperti saat di-minimize.
+     */
     fun show() {
         fitToScreen()
         visibility = VISIBLE
         webView.onResume()
+        // Gambar ulang saja (bukan reload) agar tidak ada area kosong setelah window GONE.
+        webView.postInvalidate()
     }
 
     /** Sembunyikan window tanpa menyentuh WebView (halaman tetap utuh). */
@@ -157,6 +168,8 @@ class BrowserWindow(
         visibility = GONE
         // onPause() hanya untuk WebView ini; pauseTimers() sengaja tidak dipakai (bersifat global).
         webView.onPause()
+        // Tulis cookie ke disk agar sesi login tahan terhadap process death.
+        CookieManager.getInstance().flush()
     }
 
     /**
@@ -188,6 +201,7 @@ class BrowserWindow(
         webView.webViewClient = WebViewClient()
         webView.setOnTouchListener(null)
         webContainer.removeView(webView)
+        CookieManager.getInstance().flush()
     }
 
     // ---------------------------------------------------------------- WebView
@@ -245,6 +259,17 @@ class BrowserWindow(
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 updateAddress(url)
                 updateNavButtons()
+                if (url != null) onUrlChanged(url)
+            }
+
+            // Tanpa ini, matinya proses renderer WebView ikut mematikan seluruh aplikasi.
+            // WebView yang rusak tidak bisa dipakai lagi; service membangunnya ulang dari URL terakhir.
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                post { onRendererGone() }
+                return true
             }
 
             override fun onReceivedError(
@@ -323,6 +348,8 @@ class BrowserWindow(
             false
         }
 
+        // Pengaman: WebView tidak boleh punya parent lama saat dipasang (IllegalStateException).
+        (webView.parent as? ViewGroup)?.removeView(webView)
         webContainer.addView(
             webView, 0,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
