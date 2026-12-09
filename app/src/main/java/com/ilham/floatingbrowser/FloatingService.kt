@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -30,14 +31,20 @@ import android.widget.Toast
 import kotlin.math.roundToInt
 
 /**
- * Foreground service yang memiliki floating bubble, jendela browser, dan satu-satunya WebView.
- * Hanya ada satu instance service; memanggil start berulang kali tidak membuat bubble ganda.
+ * Foreground service yang memiliki floating bubble, jendela browser, jendela File Manager,
+ * dan satu-satunya WebView. Hanya ada satu instance service; memanggil start berulang kali
+ * tidak membuat bubble ganda.
  *
  * Siklus browser:
  *  - Tap bubble pertama kali -> WebView + BrowserWindow dibuat (sekali).
  *  - Minimize                -> window disembunyikan, WebView tetap hidup, bubble kembali.
  *  - Tap bubble lagi         -> window yang sama ditampilkan, halaman tidak berubah.
  *  - Close / service berhenti -> WebView dihancurkan. Tap bubble berikutnya membuat yang baru.
+ *
+ * Siklus File Manager (jendela kedua, hanya ada selama ada permintaan upload):
+ *  - Website meminta file    -> FileManagerWindow dibuka di atas BrowserWindow. Browser tetap hidup.
+ *  - Pilih file              -> File Manager ditutup, URI dikirim lewat UploadBridge.
+ *  - Close pada File Manager -> dianggap batal, callback diselesaikan dengan null.
  */
 class FloatingService : Service() {
 
@@ -51,6 +58,15 @@ class FloatingService : Service() {
     private val session by lazy { SessionStore(this) }
     private var lastRecoveryAt = 0L
 
+    // File Manager. Posisi, ukuran, dan folder terakhir diingat selama service hidup.
+    private var fileManager: FileManagerWindow? = null
+    private var lastFileManagerBounds: Rect? = null
+    private var lastFileManagerStack: List<FileManagerWindow.Location> = emptyList()
+
+    // Penambahan folder: pemilih folder sistem menutupi layar, jadi jendela disembunyikan sementara.
+    private var folderGrantActive = false
+    private var browserWasVisible = false
+
     // Dipanggil ketika izin overlay diubah (misalnya dicabut dari Pengaturan saat bubble aktif).
     private val overlayOpListener = AppOpsManager.OnOpChangedListener { _, _ ->
         mainHandler.post {
@@ -62,8 +78,9 @@ class FloatingService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
-        // Sisa izin URI dari proses sebelumnya (bila ada) dibersihkan.
-        UploadBridge.releasePermissions(contentResolver)
+        // Izin file tunggal sisa Tahap 6 dilepas. Izin FOLDER dibiarkan: itu dasar File Manager.
+        FolderAccess.releaseLegacyPermissions(contentResolver)
+        FolderAccess.listener = { result -> onFolderAccessResult(result) }
         isRunning = true
         stateListener?.invoke()
     }
@@ -104,13 +121,18 @@ class FloatingService : Service() {
     private fun refitToScreen() {
         bubble?.restorePosition()
         browserWindow?.fitToScreen()
+        fileManager?.fitToScreen()
     }
 
     override fun onDestroy() {
         appOps?.stopWatchingMode(overlayOpListener)
         appOps = null
         mainHandler.removeCallbacksAndMessages(null)
+        // Listener dilepas lebih dulu agar pembatalan relay di bawah tidak menyentuh UI yang sedang dibongkar.
+        FolderAccess.listener = null
         destroyBrowser()
+        closeFileManager()
+        FolderAccess.cancel()
         removeBubble()
         isRunning = false
         stateListener?.invoke()
@@ -161,14 +183,15 @@ class FloatingService : Service() {
     }
 
     private fun onBubbleTap() {
+        // Pemilih folder sistem sedang terbuka; tunggu sampai selesai.
+        if (folderGrantActive) return
         openBrowser()
     }
 
     // ---------------------------------------------------------------- Browser
 
     private fun openBrowser() {
-        // Bubble ditekan saat pemilih file terbuka: batalkan upload dan kembali ke browser.
-        if (UploadBridge.hasPending()) UploadBridge.cancel(notify = false)
+        // File Manager yang sedang terbuka adalah jendela mandiri: tidak dibatalkan saat browser dibuka.
         val window = browserWindow ?: createBrowser() ?: return
         bubble?.visibility = View.GONE
         window.show()
@@ -216,9 +239,9 @@ class FloatingService : Service() {
     }
 
     /**
-     * Website meminta file. Jendela disembunyikan sementara (overlay akan menutupi pemilih file),
-     * WebView tetap hidup. Callback diselesaikan oleh UploadBridge, dan jendela dimunculkan lagi
-     * oleh [restoreAfterPicker] begitu file dipilih, dibatalkan, atau gagal.
+     * Website meminta file. FileManagerWindow dibuka sebagai jendela kedua di atas browser;
+     * BrowserWindow dan WebView tidak disentuh. Callback diselesaikan oleh UploadBridge
+     * (file dipilih, dibatalkan, atau gagal) dan tidak boleh menggantung.
      */
     private fun handleFileChooser(
         callback: ValueCallback<Array<Uri>>,
@@ -226,7 +249,7 @@ class FloatingService : Service() {
     ) {
         val window = browserWindow
         // Hanya dari jendela yang sedang dilihat pengguna; halaman tersembunyi tidak boleh membuka picker.
-        if (window == null || window.visibility != View.VISIBLE) {
+        if (window == null || window.visibility != View.VISIBLE || folderGrantActive) {
             callback.onReceiveValue(null)
             return
         }
@@ -235,32 +258,131 @@ class FloatingService : Service() {
             mimeTypes = UploadBridge.normalizeMimeTypes(params.acceptTypes),
             allowMultiple = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
         )
-        UploadBridge.begin(callback, request) { restoreAfterPicker() }
+        // Callback lama (bila ada) otomatis diselesaikan dengan null.
+        UploadBridge.begin(callback, request)
 
-        // Diluncurkan SELAGI jendela/bubble masih terlihat (izin SYSTEM_ALERT_WINDOW mengizinkan
-        // service memulai activity), baru kemudian jendela disembunyikan.
-        try {
-            startActivity(
-                Intent(this, FilePickerActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Gagal membuka pemilih file", e)
-            UploadBridge.cancel(notify = false)
-            return
-        }
-
-        window.hide()
-        bubble?.let { view ->
-            view.visibility = View.VISIBLE
-            view.restorePosition()
+        if (!openFileManager(request)) {
+            UploadBridge.cancel()
         }
     }
 
-    private fun restoreAfterPicker() {
-        val window = browserWindow ?: return
+    // ---------------------------------------------------------------- File Manager
+
+    /** Buka File Manager, atau pakai ulang yang sudah terbuka (tidak pernah ada dua). */
+    private fun openFileManager(request: UploadBridge.Request): Boolean {
+        fileManager?.let { existing ->
+            existing.setRequest(request)
+            existing.show()
+            return true
+        }
+
+        val themed: Context = ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar)
+        val params = FileManagerWindow.createParams(windowManager, resources, lastFileManagerBounds)
+
+        val window = try {
+            FileManagerWindow(
+                themed, windowManager, params, request, lastFileManagerStack,
+                onPick = { uri -> mainHandler.post { finishPick(uri) } },
+                onCancel = { mainHandler.post { cancelPick() } },
+                onAddFolder = { mainHandler.post { startFolderGrant() } }
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Gagal membuat File Manager", e)
+            Toast.makeText(this, R.string.toast_fm_unavailable, Toast.LENGTH_LONG).show()
+            return false
+        }
+
+        try {
+            // Ditambahkan setelah BrowserWindow, sehingga tampil di atasnya.
+            windowManager.addView(window, params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Gagal menampilkan File Manager", e)
+            window.dispose()
+            Toast.makeText(this, R.string.toast_fm_unavailable, Toast.LENGTH_LONG).show()
+            return false
+        }
+
+        fileManager = window
+        return true
+    }
+
+    /** Tutup File Manager. Idempotent; tidak menyentuh callback upload. */
+    private fun closeFileManager() {
+        val window = fileManager ?: return
+        fileManager = null
+        lastFileManagerBounds = window.geometry()
+        lastFileManagerStack = window.currentStack()
+        window.dispose()
+        try {
+            windowManager.removeViewImmediate(window)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "File Manager sudah tidak terpasang", e)
+        }
+    }
+
+    /** File dipilih: tutup File Manager lebih dulu, lalu selesaikan callback WebView. */
+    private fun finishPick(uri: Uri) {
+        if (fileManager == null) return // sudah ditutup/dibatalkan
+        closeFileManager()
+        UploadBridge.deliver(arrayOf(uri))
+    }
+
+    /** Tombol Close pada File Manager = batal. */
+    private fun cancelPick() {
+        if (fileManager == null) return
+        closeFileManager()
+        UploadBridge.cancel()
+    }
+
+    // ---------------------------------------------------------------- Tambah folder
+
+    /**
+     * Pengguna menambah folder untuk File Manager. Pemilih folder sistem menutupi layar dan
+     * tidak bisa dipakai di bawah overlay, jadi jendela disembunyikan sementara. Callback upload
+     * tetap menunggu di UploadBridge dan File Manager muncul lagi setelah pemilih selesai.
+     */
+    private fun startFolderGrant() {
+        val manager = fileManager ?: return
+        if (folderGrantActive) return
+        folderGrantActive = true
+        browserWasVisible = browserWindow?.visibility == View.VISIBLE
+
+        // Diluncurkan SELAGI jendela masih terlihat (izin SYSTEM_ALERT_WINDOW mengizinkan
+        // service memulai activity), baru kemudian jendela disembunyikan.
+        if (!FolderAccess.launch(this)) {
+            onFolderAccessResult(FolderAccess.Result.FAILED)
+            return
+        }
+
+        manager.hide()
+        if (browserWasVisible) browserWindow?.hide()
         bubble?.visibility = View.GONE
-        window.show()
+    }
+
+    private fun onFolderAccessResult(result: FolderAccess.Result) {
+        if (!folderGrantActive) return
+        folderGrantActive = false
+
+        if (result == FolderAccess.Result.FAILED) {
+            Toast.makeText(this, R.string.toast_folder_failed, Toast.LENGTH_LONG).show()
+        }
+
+        fileManager?.let { manager ->
+            manager.show()
+            if (result == FolderAccess.Result.GRANTED) manager.onFolderGranted()
+        }
+
+        val window = browserWindow
+        if (window != null && browserWasVisible) {
+            bubble?.visibility = View.GONE
+            window.show()
+        } else {
+            // Browser diminimize atau sudah dihancurkan selama pemilih folder terbuka.
+            bubble?.let { view ->
+                view.visibility = View.VISIBLE
+                view.restorePosition()
+            }
+        }
     }
 
     /** Minimize: hanya menyembunyikan window. WebView, riwayat, dan scroll tidak disentuh. */
@@ -318,9 +440,11 @@ class FloatingService : Service() {
         browserWindow = null
         webView = null
 
-        // Selesaikan callback upload yang menggantung dan lepas izin URI.
-        UploadBridge.cancel(notify = false)
-        UploadBridge.releasePermissions(contentResolver)
+        // Upload yang menggantung: File Manager ditutup dan callback diselesaikan dengan null
+        // SEBELUM WebView dihancurkan. Izin folder tidak dilepas (dipakai upload berikutnya).
+        closeFileManager()
+        UploadBridge.cancel()
+        if (folderGrantActive) FolderAccess.cancel()
 
         web?.url?.let { session.saveUrl(it) }
         window.releaseFocus()

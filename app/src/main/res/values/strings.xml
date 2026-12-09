@@ -35,4 +35,21 @@
     <string name="desc_resize">Ubah ukuran jendela</string>
     <string name="error_load">Halaman tidak dapat dimuat.\n%1$s</string>
     <string name="error_ssl">Sertifikat keamanan situs tidak valid. Halaman diblokir.</string>
+
+    <!-- Tahap 6.5: File Manager -->
+    <string name="fm_title">File Manager</string>
+    <string name="fm_loading">Memuat…</string>
+    <string name="fm_path_roots">Folder yang diizinkan</string>
+    <string name="fm_folder_label">Folder</string>
+    <string name="fm_add_folder">Tambah folder</string>
+    <string name="fm_up_desc">Naik satu folder</string>
+    <string name="fm_close_desc">Tutup File Manager</string>
+    <string name="fm_resize_desc">Ubah ukuran File Manager</string>
+    <string name="fm_no_folders">Belum ada folder. Tambahkan folder (mis. Documents, Pictures, atau DCIM) agar file bisa dipilih.</string>
+    <string name="fm_empty_folder">Folder kosong</string>
+    <string name="fm_no_match">Tidak ada file yang sesuai dengan jenis yang diminta situs.</string>
+    <string name="fm_error_open">Folder tidak dapat dibuka. Izin mungkin dicabut atau folder sudah dihapus.</string>
+    <string name="fm_error_file">File tidak dapat dibaca. Mungkin sudah dipindahkan atau dihapus.</string>
+    <string name="toast_folder_failed">Izin folder gagal disimpan. Coba pilih folder lain.</string>
+    <string name="toast_fm_unavailable">File Manager tidak dapat ditampilkan.</string>
 </resources>

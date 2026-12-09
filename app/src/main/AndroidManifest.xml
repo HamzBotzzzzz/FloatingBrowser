@@ -23,11 +23,13 @@
         </activity>
 
         <!--
-            Activity transparan tanpa UI untuk pemilih file (upload dari WebView).
-            Tidak butuh izin storage: file dipilih lewat Storage Access Framework.
+            Relay transparan tanpa UI, hanya untuk membuka pemilih FOLDER milik sistem
+            (ACTION_OPEN_DOCUMENT_TREE) agar File Manager mendapat akses folder.
+            Bukan layar pemilihan file; file dipilih di FileManagerWindow (floating window).
+            Tidak butuh izin storage dan tidak memakai MANAGE_EXTERNAL_STORAGE.
         -->
         <activity
-            android:name=".FilePickerActivity"
+            android:name=".FolderAccessActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:excludeFromRecents="true"
             android:exported="false"

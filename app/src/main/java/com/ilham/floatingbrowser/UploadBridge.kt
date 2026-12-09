@@ -1,15 +1,11 @@
 package com.ilham.floatingbrowser
 
-import android.app.Activity
-import android.content.ContentResolver
-import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
-import java.lang.ref.WeakReference
 
 /**
- * Jembatan antara WebChromeClient.onShowFileChooser() dan FilePickerActivity.
+ * Jembatan antara WebChromeClient.onShowFileChooser() dan FileManagerWindow.
  * Menyimpan SATU callback upload yang sedang menunggu dan menjamin callback itu diselesaikan
  * tepat satu kali (dengan hasil atau null), apa pun yang terjadi.
  *
@@ -17,69 +13,41 @@ import java.lang.ref.WeakReference
  */
 object UploadBridge {
 
-    const val REQUEST_PICK = 4107
-
     class Request(val mimeTypes: List<String>, val allowMultiple: Boolean)
 
     private var callback: ValueCallback<Array<Uri>>? = null
     private var request: Request? = null
-    private var onFinished: (() -> Unit)? = null
-    private var picker: WeakReference<Activity>? = null
 
     fun hasPending(): Boolean = callback != null
 
-    /** Permintaan aktif untuk FilePickerActivity, atau null bila tidak ada yang menunggu. */
+    /** Permintaan aktif, atau null bila tidak ada callback yang menunggu. */
     fun currentRequest(): Request? = if (callback != null) request else null
 
     /**
      * Daftarkan callback baru. Callback lama (jika ada) diselesaikan dengan null lebih dulu,
      * karena WebView hanya boleh punya satu file chooser aktif.
-     * [finished] dipanggil sekali saat permintaan ini selesai (dipilih, dibatalkan, atau gagal).
      */
-    fun begin(cb: ValueCallback<Array<Uri>>, req: Request, finished: () -> Unit) {
-        cancel(notify = false)
+    fun begin(cb: ValueCallback<Array<Uri>>, req: Request) {
+        cancel()
         callback = cb
         request = req
-        onFinished = finished
     }
 
-    fun attach(activity: Activity) {
-        picker = WeakReference(activity)
-    }
-
-    /** Dipanggil dari onDestroy picker. Bila callback masih menggantung, selesaikan dengan null. */
-    fun detach(activity: Activity) {
-        if (picker?.get() !== activity) return
-        picker = null
-        complete(null, notify = true)
-    }
-
-    /** Hasil dari picker. [uris] null berarti dibatalkan. */
+    /** Hasil pemilihan file. [uris] null berarti dibatalkan. No-op bila tidak ada callback. */
     fun deliver(uris: Array<Uri>?) {
-        complete(uris, notify = true)
+        complete(uris)
     }
 
-    /**
-     * Batalkan permintaan yang menggantung dan tutup picker (termasuk layar pemilih sistem di atasnya).
-     * [notify] false dipakai bila pemanggil sendiri yang mengurus tampilan setelahnya.
-     */
-    fun cancel(notify: Boolean = true) {
-        val activity = picker?.get()
-        picker = null
-        complete(null, notify)
-        activity?.let {
-            it.finishActivity(REQUEST_PICK)
-            it.finish()
-        }
+    /** Batalkan permintaan yang menggantung (callback diselesaikan dengan null). */
+    fun cancel() {
+        complete(null)
     }
 
-    private fun complete(uris: Array<Uri>?, notify: Boolean) {
+    private fun complete(uris: Array<Uri>?) {
         val cb = callback ?: return
-        val done = onFinished
+        // Dikosongkan SEBELUM dipanggil, sehingga callback tidak pernah diselesaikan dua kali.
         callback = null
         request = null
-        onFinished = null
-        if (notify) done?.invoke()
         cb.onReceiveValue(uris)
     }
 
@@ -104,33 +72,5 @@ object UploadBridge {
         }
         if (result.isEmpty() || result.contains("*/*")) return listOf("*/*")
         return result.toList()
-    }
-
-    /**
-     * Izin dari result intent biasa hilang begitu FilePickerActivity selesai, padahal WebView
-     * membaca file saat form dikirim. Karena itu izin dijadikan persistable bila provider mengizinkan.
-     */
-    fun takePermissions(resolver: ContentResolver, uris: Array<Uri>) {
-        for (uri in uris) {
-            try {
-                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
-                // Provider tidak menawarkan izin persistable; pakai izin sementara saja.
-            } catch (_: IllegalArgumentException) {
-            }
-        }
-    }
-
-    /** Lepas semua izin persistable milik aplikasi ini (hanya dipakai oleh fitur upload). */
-    fun releasePermissions(resolver: ContentResolver) {
-        for (permission in resolver.persistedUriPermissions) {
-            try {
-                resolver.releasePersistableUriPermission(
-                    permission.uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-            }
-        }
     }
 }
