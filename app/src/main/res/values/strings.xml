@@ -22,6 +22,10 @@
 
     <string name="bubble_description">Floating Browser</string>
 
+    <string name="logo_description">Logo Ilham</string>
+    <string name="watermark_top">ilhamm</string>
+    <string name="watermark_bottom">Made by Ilham · 2026</string>
+
     <string name="address_hint">Cari atau ketik alamat</string>
     <string name="desc_minimize">Minimize</string>
     <string name="desc_close">Tutup browser</string>

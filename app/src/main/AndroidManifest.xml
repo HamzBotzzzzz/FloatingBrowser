@@ -23,6 +23,18 @@
         </activity>
 
         <!--
+            Activity transparan tanpa UI untuk pemilih file (upload dari WebView).
+            Tidak butuh izin storage: file dipilih lewat Storage Access Framework.
+        -->
+        <activity
+            android:name=".FilePickerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!--
             Dengan targetSdk 33, android:foregroundServiceType belum wajib.
             Jika targetSdk dinaikkan ke 34+, tambahkan pada <service> ini:
             - android:foregroundServiceType="specialUse"

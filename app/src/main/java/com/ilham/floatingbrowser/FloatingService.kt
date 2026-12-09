@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -22,6 +23,8 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.Toast
 import kotlin.math.roundToInt
@@ -59,6 +62,8 @@ class FloatingService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
+        // Sisa izin URI dari proses sebelumnya (bila ada) dibersihkan.
+        UploadBridge.releasePermissions(contentResolver)
         isRunning = true
         stateListener?.invoke()
     }
@@ -162,6 +167,8 @@ class FloatingService : Service() {
     // ---------------------------------------------------------------- Browser
 
     private fun openBrowser() {
+        // Bubble ditekan saat pemilih file terbuka: batalkan upload dan kembali ke browser.
+        if (UploadBridge.hasPending()) UploadBridge.cancel(notify = false)
         val window = browserWindow ?: createBrowser() ?: return
         bubble?.visibility = View.GONE
         window.show()
@@ -187,7 +194,8 @@ class FloatingService : Service() {
             onMinimize = { minimizeBrowser() },
             onClose = { mainHandler.post { closeBrowser() } },
             onUrlChanged = { url -> session.saveUrl(url) },
-            onRendererGone = { recoverBrowser() }
+            onRendererGone = { recoverBrowser() },
+            onFileChooser = { callback, params -> handleFileChooser(callback, params) }
         )
 
         try {
@@ -205,6 +213,54 @@ class FloatingService : Service() {
         // URL tersimpan (mis. setelah process death) atau halaman awal.
         window.loadStartPage(session.lastUrl())
         return window
+    }
+
+    /**
+     * Website meminta file. Jendela disembunyikan sementara (overlay akan menutupi pemilih file),
+     * WebView tetap hidup. Callback diselesaikan oleh UploadBridge, dan jendela dimunculkan lagi
+     * oleh [restoreAfterPicker] begitu file dipilih, dibatalkan, atau gagal.
+     */
+    private fun handleFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams
+    ) {
+        val window = browserWindow
+        // Hanya dari jendela yang sedang dilihat pengguna; halaman tersembunyi tidak boleh membuka picker.
+        if (window == null || window.visibility != View.VISIBLE) {
+            callback.onReceiveValue(null)
+            return
+        }
+
+        val request = UploadBridge.Request(
+            mimeTypes = UploadBridge.normalizeMimeTypes(params.acceptTypes),
+            allowMultiple = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        )
+        UploadBridge.begin(callback, request) { restoreAfterPicker() }
+
+        // Diluncurkan SELAGI jendela/bubble masih terlihat (izin SYSTEM_ALERT_WINDOW mengizinkan
+        // service memulai activity), baru kemudian jendela disembunyikan.
+        try {
+            startActivity(
+                Intent(this, FilePickerActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Gagal membuka pemilih file", e)
+            UploadBridge.cancel(notify = false)
+            return
+        }
+
+        window.hide()
+        bubble?.let { view ->
+            view.visibility = View.VISIBLE
+            view.restorePosition()
+        }
+    }
+
+    private fun restoreAfterPicker() {
+        val window = browserWindow ?: return
+        bubble?.visibility = View.GONE
+        window.show()
     }
 
     /** Minimize: hanya menyembunyikan window. WebView, riwayat, dan scroll tidak disentuh. */
@@ -261,6 +317,10 @@ class FloatingService : Service() {
         val web = webView
         browserWindow = null
         webView = null
+
+        // Selesaikan callback upload yang menggantung dan lepas izin URI.
+        UploadBridge.cancel(notify = false)
+        UploadBridge.releasePermissions(contentResolver)
 
         web?.url?.let { session.saveUrl(it) }
         window.releaseFocus()

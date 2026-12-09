@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -27,8 +28,22 @@ class MainActivity : Activity() {
         activateButton = findViewById(R.id.btn_activate)
         stopButton = findViewById(R.id.btn_stop)
 
+        showLogoIfAvailable()
+
         activateButton.setOnClickListener { onActivateClicked() }
         stopButton.setOnClickListener { stopFloatingService() }
+    }
+
+    /**
+     * Logo milik Ilham dipasang dari res/drawable-nodpi/ilham_logo.(png|jpg).
+     * Jika file belum ada, ImageView tetap tersembunyi: tidak ada ikon pengganti.
+     */
+    private fun showLogoIfAvailable() {
+        val logoRes = resources.getIdentifier("ilham_logo", "drawable", packageName)
+        if (logoRes == 0) return
+        val logo = findViewById<ImageView>(R.id.logo_image)
+        logo.setImageResource(logoRes)
+        logo.visibility = View.VISIBLE
     }
 
     override fun onStart() {

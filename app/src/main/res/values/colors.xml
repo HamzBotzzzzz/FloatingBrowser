@@ -8,4 +8,5 @@
     <color name="window_text">#202124</color>
     <color name="window_hint">#80868B</color>
     <color name="window_icon">#5F6368</color>
+    <color name="watermark">#8E9299</color>
 </resources>

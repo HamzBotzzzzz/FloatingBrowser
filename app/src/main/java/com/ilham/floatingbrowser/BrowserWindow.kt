@@ -6,6 +6,7 @@ import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.content.res.Resources
+import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.view.Gravity
@@ -24,6 +25,7 @@ import android.webkit.JsResult
 import android.webkit.JsPromptResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -52,7 +54,8 @@ class BrowserWindow(
     private val onMinimize: () -> Unit,
     private val onClose: () -> Unit,
     private val onUrlChanged: (String) -> Unit,
-    private val onRendererGone: () -> Unit
+    private val onRendererGone: () -> Unit,
+    private val onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Unit
 ) : FrameLayout(context) {
 
     private val density = resources.displayMetrics.density
@@ -302,6 +305,22 @@ class BrowserWindow(
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 titleText.text = title?.takeIf { it.isNotBlank() }
                     ?: context.getString(R.string.app_name)
+            }
+
+            // Upload file: diteruskan ke service -> UploadBridge -> FilePickerActivity.
+            // Mengembalikan true berarti callback WAJIB diselesaikan (hasil atau null) oleh pihak lain.
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: WebChromeClient.FileChooserParams?
+            ): Boolean {
+                if (filePathCallback == null) return false
+                if (fileChooserParams == null) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                onFileChooser(filePathCallback, fileChooserParams)
+                return true
             }
 
             // Dialog JS bawaan butuh Activity; di overlay itu bisa crash. Tangani manual.
