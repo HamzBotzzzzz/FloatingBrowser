@@ -1,12 +1,113 @@
 package com.ilham.floatingbrowser
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
+
+    private lateinit var statusText: TextView
+    private lateinit var activateButton: Button
+    private lateinit var stopButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        statusText = findViewById(R.id.status_text)
+        activateButton = findViewById(R.id.btn_activate)
+        stopButton = findViewById(R.id.btn_stop)
+
+        activateButton.setOnClickListener { onActivateClicked() }
+        stopButton.setOnClickListener { stopFloatingService() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        FloatingService.stateListener = ::updateUi
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Izin overlay bisa dicabut saat aplikasi di background.
+        if (FloatingService.isRunning && !Settings.canDrawOverlays(this)) {
+            stopFloatingService()
+        }
+        updateUi()
+    }
+
+    override fun onStop() {
+        FloatingService.stateListener = null
+        super.onStop()
+    }
+
+    private fun onActivateClicked() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, R.string.toast_need_overlay, Toast.LENGTH_LONG).show()
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATIONS
+            )
+            return
+        }
+
+        startFloatingService()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+
+        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            // Bubble tetap bisa jalan tanpa notifikasi; hanya aksi "Matikan" di notifikasi yang tidak terlihat.
+            Toast.makeText(this, R.string.toast_no_notification, Toast.LENGTH_LONG).show()
+        }
+        startFloatingService()
+    }
+
+    private fun startFloatingService() {
+        startForegroundService(Intent(this, FloatingService::class.java))
+    }
+
+    private fun stopFloatingService() {
+        stopService(Intent(this, FloatingService::class.java))
+    }
+
+    private fun updateUi() {
+        val running = FloatingService.isRunning
+        statusText.setText(if (running) R.string.status_active else R.string.status_inactive)
+        activateButton.isEnabled = !running
+        stopButton.visibility = if (running) View.VISIBLE else View.GONE
+    }
+
+    private companion object {
+        const val REQUEST_NOTIFICATIONS = 1001
     }
 }
