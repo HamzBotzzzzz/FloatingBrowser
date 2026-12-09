@@ -58,4 +58,9 @@
     <string name="storage_granted">Akses penyimpanan aktif. Upload file siap dipakai.</string>
     <string name="storage_needed">Untuk upload file, File Manager perlu akses ke penyimpanan perangkat agar bisa menampilkan folder seperti Pictures, DCIM, dan Download. Browser tetap bisa dipakai tanpa izin ini.</string>
     <string name="btn_storage">Berikan akses penyimpanan</string>
+    <string name="pointer_permission_denied">Izin screen capture ditolak. Pointer Mode tidak diaktifkan.</string>
+    <string name="pointer_permission_failed">Tidak dapat membuka permintaan izin screen capture.</string>
+    <string name="pointer_capture_failed">Gagal mengambil atau memotong layar. Coba lagi.</string>
+    <string name="pointer_overlay_failed">Pointer overlay tidak dapat ditampilkan.</string>
+    <string name="pointer_crop_saved">Area berhasil dipotong dan disimpan sementara: %1$s</string>
 </resources>

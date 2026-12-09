@@ -45,6 +45,12 @@
 
         <!-- Tidak lagi launcher dan tidak diekspor; selalu lewat gerbang password. -->
         <activity
+            android:name=".CapturePermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="false" />
 

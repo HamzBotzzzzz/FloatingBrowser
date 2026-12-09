@@ -1,5 +1,6 @@
 package com.ilham.floatingbrowser
 
+import android.app.Activity
 import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -11,6 +12,14 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Bitmap
+import android.graphics.PixelFormat as AndroidPixelFormat
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.graphics.RectF
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -59,6 +68,16 @@ class FloatingService : Service() {
     private val session by lazy { SessionStore(this) }
     private var lastRecoveryAt = 0L
 
+    private enum class Mode { NONE, BROWSER, POINTER }
+    private var activeMode = Mode.NONE
+    private var modeMenu: ModeMenuWindow? = null
+    private var modeMenuParams: WindowManager.LayoutParams? = null
+    private var pointerOverlay: PointerOverlay? = null
+    private var projection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    private var imageReader: ImageReader? = null
+    private var virtualDisplay: VirtualDisplay? = null
+
     // File Manager. Posisi dan ukuran diingat selama service hidup; folder selalu mulai dari root.
     private var fileManager: FileManagerWindow? = null
     private var lastFileManagerBounds: Rect? = null
@@ -83,6 +102,14 @@ class FloatingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CAPTURE_PERMISSION) {
+            startForeground(NOTIFICATION_ID, buildNotification())
+            val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+            if (resultCode == Activity.RESULT_OK && data != null) beginPointerCapture(resultCode, data)
+            else { activeMode = Mode.NONE; Toast.makeText(this, R.string.pointer_permission_denied, Toast.LENGTH_LONG).show(); showBubbleAgain() }
             return START_NOT_STICKY
         }
 
@@ -123,6 +150,8 @@ class FloatingService : Service() {
         appOps?.stopWatchingMode(overlayOpListener)
         appOps = null
         mainHandler.removeCallbacksAndMessages(null)
+        removeModeMenu()
+        closePointerOverlay()
         destroyBrowser()
         closeFileManager()
         removeBubble()
@@ -178,14 +207,55 @@ class FloatingService : Service() {
     }
 
     private fun onBubbleTap() {
+        showModeMenu()
+    }
+
+    private fun showModeMenu() {
+        removeModeMenu()
+        val menu = ModeMenuWindow(this,
+            onBrowser = { removeModeMenu(); switchToBrowser() },
+            onPointer = { removeModeMenu(); requestPointerMode() })
+        val params = ModeMenuWindow.params()
+        try { windowManager.addView(menu, params); modeMenu = menu; modeMenuParams = params }
+        catch (e: RuntimeException) { Log.w(TAG, "Mode menu gagal dibuka", e) }
+    }
+
+    private fun removeModeMenu() {
+        val view = modeMenu ?: return
+        modeMenu = null; modeMenuParams = null
+        try { windowManager.removeViewImmediate(view) } catch (_: RuntimeException) { }
+    }
+
+    private fun switchToBrowser() {
+        // Pointer is fully detached and capture resources released before browser is made visible.
+        closePointerOverlay()
+        activeMode = Mode.BROWSER
         openBrowser()
     }
 
-    // ---------------------------------------------------------------- Browser
+    private fun requestPointerMode() {
+        closePointerOverlay()
+        closeBrowserForModeSwitch()
+        activeMode = Mode.POINTER
+        val intent = Intent(this, CapturePermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { startActivity(intent) }
+        catch (e: RuntimeException) { activeMode = Mode.NONE; showBubbleAgain(); Toast.makeText(this, R.string.pointer_permission_failed, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun closeBrowserForModeSwitch() {
+        // File chooser UI must not remain layered over Pointer Mode.
+        if (fileManager != null) cancelPick()
+        // Preserve the existing WebView instance/session; only remove its visible window.
+        browserWindow?.hide()
+        browserWindow?.visibility = View.GONE
+        bubble?.visibility = View.VISIBLE
+        bubble?.restorePosition()
+    }
 
     private fun openBrowser() {
         // File Manager yang sedang terbuka adalah jendela mandiri: tidak dibatalkan saat browser dibuka.
         val window = browserWindow ?: createBrowser() ?: return
+        activeMode = Mode.BROWSER
         bubble?.visibility = View.GONE
         window.show()
     }
@@ -350,6 +420,7 @@ class FloatingService : Service() {
 
     /** Minimize: hanya menyembunyikan window. WebView, riwayat, dan scroll tidak disentuh. */
     private fun minimizeBrowser() {
+        activeMode = Mode.NONE
         webView?.url?.let { session.saveUrl(it) }
         browserWindow?.hide()
         bubble?.let { view ->
@@ -360,6 +431,7 @@ class FloatingService : Service() {
 
     /** Close: WebView dihancurkan dan sesi tersimpan dihapus. Bubble tetap ada. */
     private fun closeBrowser() {
+        activeMode = Mode.NONE
         destroyBrowser()
         session.clear()
         bubble?.let { view ->
@@ -419,6 +491,144 @@ class FloatingService : Service() {
         web?.destroy()
     }
 
+    // ---------------------------------------------------------------- Pointer / screen capture
+
+    private fun beginPointerCapture(resultCode: Int, data: Intent) {
+        try {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val p = manager.getMediaProjection(resultCode, data)
+            projection = p
+            projectionCallback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post {
+                        closePointerOverlay(stopProjection = false)
+                        projection = null
+                        projectionCallback = null
+                        activeMode = Mode.NONE
+                        showBubbleAgain()
+                    }
+                }
+            }.also { p.registerCallback(it, mainHandler) }
+            showPointerOverlay()
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "MediaProjection gagal dimulai", e)
+            closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain()
+            Toast.makeText(this, R.string.pointer_capture_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showPointerOverlay() {
+        // Clear any previous selection surface but keep the freshly granted projection alive.
+        closePointerOverlay(stopProjection = false)
+        val overlay = PointerOverlay(this,
+            onCancel = { closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain() },
+            onConfirm = { rect -> captureSelectedArea(rect) })
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        try {
+            windowManager.addView(overlay, params)
+            pointerOverlay = overlay
+            // Re-add the same bubble view last so it stays above the full-screen touch surface.
+            bringBubbleAbovePointer()
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Pointer overlay gagal ditampilkan", e)
+            closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain()
+            Toast.makeText(this, R.string.pointer_overlay_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun captureSelectedArea(rect: RectF) {
+        // Hide selection chrome and bubble before projection so the saved crop contains the
+        // underlying app, not the overlay controls. The selection coordinates are retained.
+        pointerOverlay?.let { view -> try { windowManager.removeViewImmediate(view) } catch (_: RuntimeException) { } }
+        pointerOverlay = null
+        bubble?.visibility = View.GONE
+        val p = projection ?: run {
+            closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain()
+            Toast.makeText(this, R.string.pointer_capture_failed, Toast.LENGTH_LONG).show(); return
+        }
+        val dm = resources.displayMetrics
+        val width = dm.widthPixels.coerceAtLeast(1)
+        val height = dm.heightPixels.coerceAtLeast(1)
+        val reader = try { ImageReader.newInstance(width, height, AndroidPixelFormat.RGBA_8888, 2) }
+            catch (e: RuntimeException) {
+                closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain()
+                Toast.makeText(this, R.string.pointer_capture_failed, Toast.LENGTH_LONG).show(); return
+            }
+        imageReader = reader
+        try {
+            virtualDisplay = p.createVirtualDisplay("FloatingBrowserStage8", width, height, dm.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, mainHandler)
+            mainHandler.postDelayed({
+                try {
+                    val image = reader.acquireLatestImage() ?: throw IllegalStateException("No frame available")
+                    image.use {
+                        val plane = it.planes[0]
+                        val pixelStride = plane.pixelStride
+                        val rowStride = plane.rowStride
+                        val rowPadding = rowStride - pixelStride * width
+                        val full = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
+                        full.copyPixelsFromBuffer(plane.buffer)
+                        val scaleX = full.width.toFloat() / width
+                        val scaleY = full.height.toFloat() / height
+                        val left = (rect.left * scaleX).toInt().coerceIn(0, full.width - 1)
+                        val top = (rect.top * scaleY).toInt().coerceIn(0, full.height - 1)
+                        val right = (rect.right * scaleX).toInt().coerceIn(left + 1, full.width)
+                        val bottom = (rect.bottom * scaleY).toInt().coerceIn(top + 1, full.height)
+                        val crop = Bitmap.createBitmap(full, left, top, right-left, bottom-top)
+                        val out = File(cacheDir, "stage8-crop-${System.currentTimeMillis()}.png")
+                        out.outputStream().use { stream -> crop.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+                        crop.recycle(); full.recycle()
+                        Toast.makeText(this, getString(R.string.pointer_crop_saved, out.name), Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Crop area gagal", e)
+                    Toast.makeText(this, R.string.pointer_capture_failed, Toast.LENGTH_LONG).show()
+                } finally {
+                    closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain()
+                }
+            }, 450L)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "VirtualDisplay gagal", e)
+            closePointerOverlay(); activeMode = Mode.NONE; showBubbleAgain()
+            Toast.makeText(this, R.string.pointer_capture_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun closePointerOverlay(stopProjection: Boolean = true) {
+        val overlay = pointerOverlay
+        pointerOverlay = null
+        if (overlay != null) try { windowManager.removeViewImmediate(overlay) } catch (_: RuntimeException) { }
+        virtualDisplay?.release(); virtualDisplay = null
+        imageReader?.close(); imageReader = null
+        if (stopProjection) {
+            val p = projection; projection = null
+            projectionCallback?.let { cb -> try { p?.unregisterCallback(cb) } catch (_: RuntimeException) { } }
+            projectionCallback = null
+            try { p?.stop() } catch (_: RuntimeException) { }
+        }
+    }
+
+    private fun bringBubbleAbovePointer() {
+        val view = bubble ?: return
+        val params = view.layoutParams as? WindowManager.LayoutParams ?: return
+        try {
+            windowManager.removeViewImmediate(view)
+            windowManager.addView(view, params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Bubble tidak dapat diposisikan di atas pointer", e)
+        }
+    }
+
+    private fun showBubbleAgain() {
+        bubble?.visibility = View.VISIBLE
+        bubble?.restorePosition()
+    }
+
     // ---------------------------------------------------------------- Izin & notifikasi
 
     private fun watchOverlayPermission() {
@@ -472,6 +682,9 @@ class FloatingService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.ilham.floatingbrowser.action.STOP"
+        const val ACTION_CAPTURE_PERMISSION = "com.ilham.floatingbrowser.action.CAPTURE_PERMISSION"
+        const val EXTRA_RESULT_CODE = "capture_result_code"
+        const val EXTRA_RESULT_DATA = "capture_result_data"
 
         private const val TAG = "FloatingService"
         private const val CHANNEL_ID = "floating_service"
