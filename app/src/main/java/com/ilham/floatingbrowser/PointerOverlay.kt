@@ -14,7 +14,10 @@ import kotlin.math.abs
 class PointerOverlay(
     context: Context,
     private val onCancel: () -> Unit,
-    private val onConfirm: (RectF) -> Unit
+    /** Dipanggil dengan selection dalam koordinat LAYAR fisik (sudah memperhitungkan offset window). */
+    private val onConfirm: (RectF) -> Unit,
+    /** Selection awal dalam koordinat view (mis. saat dipulihkan setelah izin ditolak). */
+    initialSelection: RectF? = null
 ) : FrameLayout(context) {
     private val selection = RectF()
     private val shade = ShadeView(context)
@@ -25,13 +28,15 @@ class PointerOverlay(
     private var downY = 0f
     private var start = RectF()
     private val hit = 34f * density
+    private var userAdjusted = false
 
     init {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         addView(shade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
-        selection.set(w * .18f, h * .28f, w * .82f, h * .68f)
+        if (initialSelection != null) { selection.set(initialSelection); userAdjusted = true }
+        else selection.set(w * .18f, h * .28f, w * .82f, h * .68f)
         val controls = FrameLayout(context)
         val bar = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
@@ -45,7 +50,7 @@ class PointerOverlay(
         val confirm = TextView(context).apply {
             text = "✓"; textSize = 21f; setTextColor(-1); gravity = 17
             setBackgroundColor(0xFF00AFC6.toInt()); setPadding((19*density).toInt(), (8*density).toInt(), (19*density).toInt(), (8*density).toInt())
-            setOnClickListener { onConfirm(RectF(selection)) }
+            setOnClickListener { onConfirm(selectionOnScreen()) }
         }
         controls.addView(cancel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = (12*density).toInt() })
         controls.addView(confirm, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = (74*density).toInt() })
@@ -53,10 +58,31 @@ class PointerOverlay(
         isClickable = true
     }
 
+    /** Selection dalam koordinat view (untuk dipulihkan nanti). */
+    fun selectionSnapshot(): RectF = RectF(selection)
+
+    /** Selection dalam koordinat layar fisik: koordinat view + posisi window di layar. */
+    private fun selectionOnScreen(): RectF {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        return RectF(selection).apply { offset(loc[0].toFloat(), loc[1].toFloat()) }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        if (!userAdjusted) selection.set(w * .18f, h * .28f, w * .82f, h * .68f)
+        else { // pertahankan di dalam batas setelah rotasi / perubahan ukuran
+            selection.left = selection.left.coerceIn(0f, w - 1f); selection.right = selection.right.coerceIn(selection.left + 1f, w.toFloat())
+            selection.top = selection.top.coerceIn(0f, h - 1f); selection.bottom = selection.bottom.coerceIn(selection.top + 1f, h.toFloat())
+        }
+        shade.invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = event.x; downY = event.y; start.set(selection)
+                downX = event.x; downY = event.y; start.set(selection); userAdjusted = true
                 activeHandle = nearestHandle(event.x, event.y)
                 moving = activeHandle == -1 && selection.contains(event.x, event.y)
                 return true
@@ -95,9 +121,12 @@ class PointerOverlay(
         private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF35D9F2.toInt(); style = Paint.Style.FILL }
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),dim)
-            // Clear the selected region so underlying content remains visible.
-            val save = canvas.save(); canvas.clipRect(selection); canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR); canvas.restoreToCount(save)
+            // Redupkan di sekeliling selection dengan 4 persegi; tidak bergantung pada PorterDuff.CLEAR.
+            val w = width.toFloat(); val h = height.toFloat()
+            canvas.drawRect(0f, 0f, w, selection.top, dim)
+            canvas.drawRect(0f, selection.bottom, w, h, dim)
+            canvas.drawRect(0f, selection.top, selection.left, selection.bottom, dim)
+            canvas.drawRect(selection.right, selection.top, w, selection.bottom, dim)
             canvas.drawRect(selection,border)
             val r=7f*density
             canvas.drawCircle(selection.left,selection.top,r,handle); canvas.drawCircle(selection.right,selection.top,r,handle)

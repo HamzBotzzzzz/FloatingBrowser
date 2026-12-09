@@ -42,3 +42,15 @@ private fun systemDimen(resources: Resources, name: String): Int {
     val id = resources.getIdentifier(name, "dimen", "android")
     return if (id > 0) resources.getDimensionPixelSize(id) else 0
 }
+
+/** Ukuran layar fisik penuh (px), termasuk area status/navigation bar. Dipakai untuk capture. */
+@Suppress("DEPRECATION")
+fun realScreenSize(windowManager: WindowManager): Point {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val b = windowManager.maximumWindowMetrics.bounds
+        return Point(b.width(), b.height())
+    }
+    val size = Point()
+    windowManager.defaultDisplay.getRealSize(size)
+    return size
+}

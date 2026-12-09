@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Pointer Mode capture (Android 14+). Di targetSdk 33 belum wajib, tetapi aman dan siap untuk migrasi. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!--
         File Manager menelusuri /storage/emulated/0 langsung lewat File API.
@@ -73,6 +75,16 @@
         <service
             android:name=".FloatingService"
             android:exported="false" />
+
+        <!--
+            Pointer Mode capture. Android 10+ mewajibkan foreground service bertipe mediaProjection
+            sebelum MediaProjectionManager.getMediaProjection(). Service ini hanya dimulai setelah
+            pengguna menekan centang dan menyetujui dialog izin; berhenti sendiri setelah crop.
+        -->
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
     </application>
 
