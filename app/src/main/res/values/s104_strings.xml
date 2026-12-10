@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s104_menu_browser">BROWSER MODE</string>
+    <string name="s104_menu_pointer">POINTER MODE</string>
+    <string name="s104_menu_hide">HIDE BUBBLE</string>
+    <string name="s104_menu_settings">SETTINGS</string>
+    <string name="s104_toast_hidden">Bubble disembunyikan. Tampilkan lagi lewat notifikasi atau tombol di aplikasi.</string>
+    <string name="s104_action_show_bubble">Tampilkan bubble</string>
+    <string name="s104_btn_show_bubble">TAMPILKAN BUBBLE</string>
+    <string name="s104_toast_settings_failed">Bubble Studio tidak dapat dibuka.</string>
+</resources>

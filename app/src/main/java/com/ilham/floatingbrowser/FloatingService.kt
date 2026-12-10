@@ -84,7 +84,8 @@ class FloatingService : Service() {
     private enum class Mode { NONE, BROWSER, POINTER }
     private var activeMode = Mode.NONE
     private var modeMenu: ModeMenuWindow? = null
-    private var modeMenuParams: WindowManager.LayoutParams? = null
+    // Tap di luar menu yang jatuh di bubble juga memicu klik bubble; klik itu diabaikan agar menu tidak langsung muncul lagi.
+    private var menuOutsideAt = 0L
     private var pointerOverlay: PointerOverlay? = null
     // Selection (koordinat view) yang diingat selama menunggu izin capture; dipulihkan bila izin ditolak.
     private var savedSelection: RectF? = null
@@ -111,6 +112,7 @@ class FloatingService : Service() {
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
         bubbleStore.registerChangeListener(bubbleConfigListener)
+        bubbleHidden = false
         isRunning = true
         stateListener?.invoke()
     }
@@ -119,6 +121,8 @@ class FloatingService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_PROJECTION_DENIED -> { onProjectionDenied(); return START_NOT_STICKY }
+            // Stage 10.4: pemulihan bubble yang disembunyikan (tombol notifikasi / MainActivity).
+            ACTION_SHOW_BUBBLE -> { showHiddenBubble(); return START_NOT_STICKY }
             // Quick Access dari MainActivity: memakai fungsi mode yang sama dengan menu bubble.
             ACTION_OPEN_BROWSER, ACTION_OPEN_POINTER -> {
                 if (isRunning && bubble != null) {
@@ -176,6 +180,7 @@ class FloatingService : Service() {
     }
 
     private fun refitToScreen() {
+        removeModeMenu() // posisi menu mengikuti bubble; buka lagi setelah rotasi
         bubble?.restorePosition()
         browserWindow?.fitToScreen()
         fileManager?.fitToScreen()
@@ -195,6 +200,7 @@ class FloatingService : Service() {
         closeFileManager()
         removeBubble()
         isRunning = false
+        bubbleHidden = false
         // STOP/OFF yang sebenarnya (tombol, notifikasi, izin overlay dicabut): sesi password hangus.
         // Minimize/close browser tidak melewati sini.
         AuthSession.reset()
@@ -242,24 +248,88 @@ class FloatingService : Service() {
         }
     }
 
+    /**
+     * Tap bubble membuka floating menu. Saat Stealth ON, BubbleView sendiri yang menangani tap
+     * (keluar dari stealth, Stage 10.3) dan tidak pernah memanggil ini, jadi menu tidak muncul otomatis.
+     */
     private fun onBubbleTap() {
+        if (SystemClock.uptimeMillis() - menuOutsideAt < OUTSIDE_TAP_GUARD_MS) return
+        if (modeMenu != null) { closeModeMenu(); return } // tap bubble lagi = tutup menu
         showModeMenu()
     }
 
     private fun showModeMenu() {
         removeModeMenu()
+        val anchor = bubble?.visualBounds() ?: return
         val menu = ModeMenuWindow(this,
-            onBrowser = { removeModeMenu(); switchToBrowser() },
-            onPointer = { removeModeMenu(); openPointerMode() })
-        val params = ModeMenuWindow.params()
-        try { windowManager.addView(menu, params); modeMenu = menu; modeMenuParams = params }
-        catch (e: RuntimeException) { Log.w(TAG, "Mode menu gagal dibuka", e) }
+            onBrowser = { switchToBrowser() },
+            onPointer = { openPointerMode() },
+            onHide = { hideBubble() },
+            onSettings = { openBubbleSettings() },
+            onOutside = { menuOutsideAt = SystemClock.uptimeMillis(); closeModeMenu() },
+            onClosed = { view -> if (modeMenu === view) modeMenu = null; detachMenuView(view) })
+        try {
+            val params = menu.buildParams(anchor, usableBounds(windowManager, resources))
+            windowManager.addView(menu, params)
+            modeMenu = menu
+            menu.animateIn()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Mode menu gagal dibuka", e)
+        }
     }
 
+    /** Tutup menu dengan animasi (tap di luar, tap bubble lagi). */
+    private fun closeModeMenu() {
+        modeMenu?.dismiss()
+    }
+
+    /** Lepas menu segera tanpa animasi (service berhenti, rotasi, mode dibuka dari MainActivity). */
     private fun removeModeMenu() {
         val view = modeMenu ?: return
-        modeMenu = null; modeMenuParams = null
+        modeMenu = null
+        view.release()
+        detachMenuView(view)
+    }
+
+    private fun detachMenuView(view: ModeMenuWindow) {
         try { windowManager.removeViewImmediate(view) } catch (_: RuntimeException) { }
+    }
+
+    /** Hide Bubble: hanya menyembunyikan tampilan. FloatingService tetap berjalan. */
+    private fun hideBubble() {
+        bubbleHidden = true
+        bubble?.visibility = View.GONE
+        refreshNotification()
+        stateListener?.invoke()
+        Toast.makeText(this, R.string.s104_toast_hidden, Toast.LENGTH_LONG).show()
+    }
+
+    /** Pulihkan bubble yang disembunyikan. Bila browser/pointer sedang aktif, bubble muncul setelah mode itu selesai. */
+    private fun showHiddenBubble() {
+        if (!isRunning || bubble == null || !bubbleHidden) return
+        bubbleHidden = false
+        refreshNotification()
+        stateListener?.invoke()
+        if (activeMode == Mode.NONE) revealBubble()
+    }
+
+    /** Semua jalur yang mengembalikan bubble (minimize, close, batal pointer, dll) lewat sini agar Hide Bubble dihormati. */
+    private fun revealBubble() {
+        if (bubbleHidden) return
+        bubble?.let { view ->
+            view.visibility = View.VISIBLE
+            view.restorePosition()
+        }
+    }
+
+    /** Settings = Bubble Studio. Diluncurkan selagi overlay masih terlihat (izin SYSTEM_ALERT_WINDOW). */
+    private fun openBubbleSettings() {
+        try {
+            startActivity(Intent(this, BubbleStudioActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Bubble Studio gagal dibuka", e)
+            Toast.makeText(this, R.string.s104_toast_settings_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun switchToBrowser() {
@@ -287,8 +357,7 @@ class FloatingService : Service() {
         // Preserve the existing WebView instance/session; only remove its visible window.
         browserWindow?.hide()
         browserWindow?.visibility = View.GONE
-        bubble?.visibility = View.VISIBLE
-        bubble?.restorePosition()
+        revealBubble()
     }
 
     private fun openBrowser() {
@@ -474,10 +543,7 @@ class FloatingService : Service() {
         activeMode = Mode.NONE
         webView?.url?.let { session.saveUrl(it) }
         browserWindow?.hide()
-        bubble?.let { view ->
-            view.visibility = View.VISIBLE
-            view.restorePosition()
-        }
+        revealBubble()
     }
 
     /** Close: WebView dihancurkan dan sesi tersimpan dihapus. Bubble tetap ada. */
@@ -485,10 +551,7 @@ class FloatingService : Service() {
         activeMode = Mode.NONE
         destroyBrowser()
         session.clear()
-        bubble?.let { view ->
-            view.visibility = View.VISIBLE
-            view.restorePosition()
-        }
+        revealBubble()
     }
 
     /**
@@ -509,10 +572,7 @@ class FloatingService : Service() {
         if (wasVisible) {
             openBrowser()
         } else {
-            bubble?.let { view ->
-                view.visibility = View.VISIBLE
-                view.restorePosition()
-            }
+            revealBubble()
         }
     }
 
@@ -772,8 +832,7 @@ class FloatingService : Service() {
     }
 
     private fun showBubbleAgain() {
-        bubble?.visibility = View.VISIBLE
-        bubble?.restorePosition()
+        revealBubble()
     }
 
     // ---------------------------------------------------------------- Izin & notifikasi
@@ -821,10 +880,36 @@ class FloatingService : Service() {
             .setOngoing(true)
             .addAction(stopAction)
 
+        // Hide Bubble aktif: sediakan cara memunculkannya lagi langsung dari notifikasi.
+        if (bubbleHidden) {
+            val showPending = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, FloatingService::class.java).setAction(ACTION_SHOW_BUBBLE),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_globe),
+                    getString(R.string.s104_action_show_bubble),
+                    showPending
+                ).build()
+            )
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         return builder.build()
+    }
+
+    /** Perbarui notifikasi foreground (tombol "Tampilkan bubble" hanya ada saat bubble disembunyikan). */
+    private fun refreshNotification() {
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Notifikasi gagal diperbarui", e)
+        }
     }
 
     companion object {
@@ -835,6 +920,8 @@ class FloatingService : Service() {
         const val ACTION_STOP = "com.ilham.floatingbrowser.action.STOP"
         const val ACTION_OPEN_BROWSER = "com.ilham.floatingbrowser.action.OPEN_BROWSER"
         const val ACTION_OPEN_POINTER = "com.ilham.floatingbrowser.action.OPEN_POINTER"
+        const val ACTION_SHOW_BUBBLE = "com.ilham.floatingbrowser.action.SHOW_BUBBLE"
+        private const val OUTSIDE_TAP_GUARD_MS = 600L
         const val ACTION_PROJECTION_DENIED = "com.ilham.floatingbrowser.action.PROJECTION_DENIED"
         const val EXTRA_PROJECTION_CODE = "projection_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
@@ -849,6 +936,11 @@ class FloatingService : Service() {
         /** True selama service hidup. Hanya dibaca/ditulis dari main thread. */
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        /** True saat bubble disembunyikan lewat menu (service tetap berjalan). Hanya main thread. */
+        @Volatile
+        var bubbleHidden: Boolean = false
             private set
 
         /** Diisi MainActivity saat terlihat (onStart) dan dikosongkan di onStop agar tidak bocor. */

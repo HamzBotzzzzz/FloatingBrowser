@@ -24,6 +24,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var activateButton: Button
     private lateinit var stopButton: Button
+    private lateinit var showBubbleButton: Button
     private lateinit var storageText: TextView
     private lateinit var storageButton: Button
     private lateinit var statusPill: View
@@ -55,6 +56,7 @@ class MainActivity : Activity() {
         statusText = findViewById(R.id.status_text)
         activateButton = findViewById(R.id.btn_activate)
         stopButton = findViewById(R.id.btn_stop)
+        showBubbleButton = findViewById(R.id.btn_show_bubble)
         storageText = findViewById(R.id.storage_text)
         storageButton = findViewById(R.id.btn_storage)
 
@@ -71,6 +73,14 @@ class MainActivity : Activity() {
 
         activateButton.setOnClickListener { onActivateClicked() }
         stopButton.setOnClickListener { stopFloatingService() }
+        // Stage 10.4: memulihkan bubble yang disembunyikan lewat menu (fungsi sama dengan tombol notifikasi).
+        showBubbleButton.setOnClickListener {
+            try {
+                startService(Intent(this, FloatingService::class.java).setAction(FloatingService.ACTION_SHOW_BUBBLE))
+            } catch (e: RuntimeException) {
+                Toast.makeText(this, R.string.s7_toast_start_failed, Toast.LENGTH_LONG).show()
+            }
+        }
         storageButton.setOnClickListener { onStorageClicked() }
 
         // Quick Access memakai fungsi mode yang sudah ada di FloatingService.
@@ -351,6 +361,7 @@ class MainActivity : Activity() {
         activateButton.isEnabled = !running
         activateButton.visibility = if (running) View.GONE else View.VISIBLE
         stopButton.visibility = if (running) View.VISIBLE else View.GONE
+        showBubbleButton.visibility = if (running && FloatingService.bubbleHidden) View.VISIBLE else View.GONE
         tileBrowser.isEnabled = running
         tilePointer.isEnabled = running
         tileBrowser.alpha = if (running) 1f else 0.5f

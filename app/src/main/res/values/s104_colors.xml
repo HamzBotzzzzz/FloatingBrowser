@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 10.4: floating menu. Melengkapi palet s10_*. -->
+    <color name="s104_charcoal">#2A2A2E</color>
+    <color name="s104_border">#8A8A90</color>
+</resources>

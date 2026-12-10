@@ -69,6 +69,10 @@ class BubbleView(
         placeAtDock()
     }
 
+    /** Kotak visual bubble dalam koordinat layar (tanpa ruang bayangan). Dipakai untuk menempatkan menu. */
+    fun visualBounds(): android.graphics.Rect =
+        android.graphics.Rect(params.x + pad, params.y + pad, params.x + pad + visW, params.y + pad + visH)
+
     /** Terapkan konfigurasi baru ke bubble yang sedang aktif (tanpa restart service). */
     fun applyConfig(newConfig: BubbleConfig) {
         val old = cfg

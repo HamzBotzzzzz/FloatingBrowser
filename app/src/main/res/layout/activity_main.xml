@@ -130,6 +130,14 @@
                 android:layout_marginTop="16dp"
                 android:text="@string/s10_btn_stop"
                 android:visibility="gone" />
+
+            <!-- Stage 10.4: hanya tampil saat bubble disembunyikan lewat floating menu. -->
+            <Button
+                android:id="@+id/btn_show_bubble"
+                style="@style/S10ButtonOutline"
+                android:layout_marginTop="12dp"
+                android:text="@string/s104_btn_show_bubble"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- QUICK ACCESS -->
