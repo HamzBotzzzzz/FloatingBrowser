@@ -1,110 +1,319 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/s10_bg"
+    android:fillViewport="true"
+    android:overScrollMode="never">
 
-    <!-- Konten utama. ScrollView agar tidak bertabrakan dengan watermark di layar landscape. -->
-    <ScrollView
+    <LinearLayout
+        android:id="@+id/content_root"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:fillViewport="true">
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="28dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="20dp">
 
+        <!-- HEADER -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:paddingStart="24dp"
-            android:paddingTop="40dp"
-            android:paddingEnd="24dp"
-            android:paddingBottom="40dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <!-- Logo: tampil hanya jika res/drawable-nodpi/ilham_logo.(png|jpg) ada. -->
             <ImageView
                 android:id="@+id/logo_image"
-                android:layout_width="112dp"
-                android:layout_height="112dp"
-                android:layout_marginBottom="20dp"
-                android:adjustViewBounds="false"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="14dp"
                 android:contentDescription="@string/logo_description"
                 android:scaleType="fitCenter"
                 android:visibility="gone" />
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="@string/main_title"
-                android:textSize="24sp"
-                android:textStyle="bold" />
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-            <TextView
-                android:layout_width="wrap_content"
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/s10_brand_title"
+                    android:textColor="@color/s10_text"
+                    android:textSize="20sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.06" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/s10_brand_sub"
+                    android:textColor="@color/s10_muted"
+                    android:textSize="11sp"
+                    android:letterSpacing="0.2" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- SERVICE CARD -->
+        <TextView
+            style="@style/S10Section"
+            android:text="@string/s10_section_service" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_s10_card_hard"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingTop="18dp"
+            android:paddingEnd="23dp"
+            android:paddingBottom="23dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="center"
-                android:text="@string/main_subtitle"
-                android:textSize="14sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/status_pill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_s10_pill_off"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="6dp">
+
+                    <View
+                        android:id="@+id/status_dot"
+                        android:layout_width="10dp"
+                        android:layout_height="10dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_s10_dot_off" />
+
+                    <TextView
+                        android:id="@+id/status_badge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/s10_off"
+                        android:textColor="@color/s10_muted"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:letterSpacing="0.1" />
+                </LinearLayout>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/status_text"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:textSize="16sp" />
+                android:layout_marginTop="12dp"
+                android:textColor="@color/s10_text"
+                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btn_activate"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/S10ButtonPrimary"
                 android:layout_marginTop="16dp"
-                android:text="@string/btn_activate" />
+                android:text="@string/s10_btn_start" />
 
             <Button
                 android:id="@+id/btn_stop"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/btn_stop"
-                android:visibility="gone" />
-
-            <!-- Status akses penyimpanan untuk File Manager (upload file). -->
-            <TextView
-                android:id="@+id/storage_text"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="32dp"
-                android:gravity="center"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/btn_storage"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/btn_storage"
+                style="@style/S10ButtonOutline"
+                android:layout_marginTop="16dp"
+                android:text="@string/s10_btn_stop"
                 android:visibility="gone" />
         </LinearLayout>
-    </ScrollView>
 
-    <!-- Watermark kiri atas -->
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
-        android:layout_marginStart="14dp"
-        android:layout_marginTop="12dp"
-        android:text="@string/watermark_top"
-        android:textColor="@color/watermark"
-        android:textSize="11sp" />
+        <!-- QUICK ACCESS -->
+        <TextView
+            style="@style/S10Section"
+            android:text="@string/s10_section_quick" />
 
-    <!-- Watermark tengah bawah -->
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="12dp"
-        android:text="@string/watermark_bottom"
-        android:textColor="@color/watermark"
-        android:textSize="11sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
 
-</FrameLayout>
+            <LinearLayout
+                android:id="@+id/tile_browser"
+                style="@style/S10Tile"
+                android:layout_marginEnd="6dp">
+
+                <ImageView
+                    style="@style/S10TileIcon"
+                    android:contentDescription="@string/s10_quick_browser"
+                    android:src="@drawable/ic_s10_browser" />
+
+                <TextView
+                    style="@style/S10TileTitle"
+                    android:text="@string/s10_quick_browser" />
+
+                <TextView
+                    style="@style/S10TileSub"
+                    android:text="@string/s10_quick_browser_sub" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tile_pointer"
+                style="@style/S10Tile"
+                android:layout_marginStart="6dp">
+
+                <ImageView
+                    style="@style/S10TileIcon"
+                    android:contentDescription="@string/s10_quick_pointer"
+                    android:src="@drawable/ic_s10_pointer" />
+
+                <TextView
+                    style="@style/S10TileTitle"
+                    android:text="@string/s10_quick_pointer" />
+
+                <TextView
+                    style="@style/S10TileSub"
+                    android:text="@string/s10_quick_pointer_sub" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- SETTINGS -->
+        <TextView
+            style="@style/S10Section"
+            android:text="@string/s10_section_settings" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_s10_card"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/row_bubble_studio"
+                style="@style/S10Row">
+
+                <ImageView
+                    style="@style/S10RowIcon"
+                    android:contentDescription="@string/s10_bubble_studio"
+                    android:src="@drawable/ic_s10_bubble" />
+
+                <LinearLayout style="@style/S10RowText">
+
+                    <TextView
+                        style="@style/S10RowTitle"
+                        android:text="@string/s10_bubble_studio" />
+
+                    <TextView
+                        style="@style/S10RowSub"
+                        android:text="@string/s10_bubble_studio_sub" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/S10Tag"
+                    android:text="@string/s10_soon" />
+            </LinearLayout>
+
+            <View style="@style/S10Divider" />
+
+            <LinearLayout
+                android:id="@+id/row_appearance"
+                style="@style/S10Row">
+
+                <ImageView
+                    style="@style/S10RowIcon"
+                    android:contentDescription="@string/s10_appearance"
+                    android:src="@drawable/ic_s10_appearance" />
+
+                <LinearLayout style="@style/S10RowText">
+
+                    <TextView
+                        style="@style/S10RowTitle"
+                        android:text="@string/s10_appearance" />
+
+                    <TextView
+                        style="@style/S10RowSub"
+                        android:text="@string/s10_appearance_sub" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/S10Tag"
+                    android:text="@string/s10_soon" />
+            </LinearLayout>
+
+            <View style="@style/S10Divider" />
+
+            <LinearLayout
+                android:id="@+id/row_permissions"
+                style="@style/S10Row">
+
+                <ImageView
+                    style="@style/S10RowIcon"
+                    android:contentDescription="@string/s10_permissions"
+                    android:src="@drawable/ic_s10_lock" />
+
+                <LinearLayout style="@style/S10RowText">
+
+                    <TextView
+                        style="@style/S10RowTitle"
+                        android:text="@string/s10_permissions" />
+
+                    <TextView
+                        android:id="@+id/perm_summary"
+                        style="@style/S10RowSub" />
+                </LinearLayout>
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_s10_chevron" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Status penyimpanan (fungsi lama Stage 6.5/6.6 dipertahankan) -->
+        <TextView
+            android:id="@+id/storage_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:textColor="@color/s10_muted"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_storage"
+            style="@style/S10ButtonOutline"
+            android:layout_marginTop="10dp"
+            android:text="@string/btn_storage"
+            android:visibility="gone" />
+
+        <!-- FOOTER -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_horizontal|bottom"
+            android:orientation="vertical"
+            android:paddingTop="28dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/s10_footer"
+                android:textColor="@color/s10_muted"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/version_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="@color/s10_disabled_text"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

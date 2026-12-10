@@ -55,7 +55,8 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:theme="@style/Theme.FloatingBrowser.Control" />
 
         <!--
             Menyajikan file dari shared storage ke WebView sebagai content:// (hanya baca).

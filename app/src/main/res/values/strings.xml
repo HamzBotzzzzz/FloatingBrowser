@@ -68,4 +68,32 @@
     <string name="pointer_crop_saved">Area berhasil dipotong dan disimpan sementara: %1$s</string>
     <string name="s92_toast_capture_denied">Izin Screen Capture diperlukan untuk Pointer Mode. Tekan Aktifkan untuk mencoba lagi.</string>
     <string name="s92_toast_capture_dialog_failed">Dialog izin Screen Capture tidak dapat dibuka. Coba lagi.</string>
+
+    <!-- Stage 10: Control Center -->
+    <string name="s10_brand_title">FLOATING BROWSER</string>
+    <string name="s10_brand_sub">MADE BY ILHAM</string>
+    <string name="s10_section_service">SERVICE</string>
+    <string name="s10_section_quick">QUICK ACCESS</string>
+    <string name="s10_section_settings">SETTINGS</string>
+    <string name="s10_on">ON</string>
+    <string name="s10_off">OFF</string>
+    <string name="s10_btn_start">START</string>
+    <string name="s10_btn_stop">STOP</string>
+    <string name="s10_quick_browser">Browser Mode</string>
+    <string name="s10_quick_browser_sub">Buka browser melayang</string>
+    <string name="s10_quick_pointer">Pointer Mode</string>
+    <string name="s10_quick_pointer_sub">Pilih area, OCR, AI</string>
+    <string name="s10_quick_need_service">Nyalakan service dulu dengan START.</string>
+    <string name="s10_bubble_studio">Bubble Studio</string>
+    <string name="s10_bubble_studio_sub">Kustomisasi bubble</string>
+    <string name="s10_appearance">Appearance</string>
+    <string name="s10_appearance_sub">Tema monokrom</string>
+    <string name="s10_permissions">Permissions</string>
+    <string name="s10_soon">SEGERA</string>
+    <string name="s10_toast_soon">Fitur ini hadir di tahap berikutnya.</string>
+    <string name="s10_perm_summary">Overlay: %1$s · Penyimpanan: %2$s</string>
+    <string name="s10_perm_ok">aktif</string>
+    <string name="s10_perm_no">belum</string>
+    <string name="s10_footer">Made by Ilham · 2026</string>
+    <string name="s10_version">v%1$s</string>
 </resources>

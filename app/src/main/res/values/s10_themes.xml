@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FloatingBrowser.Control" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/s10_bg</item>
+        <item name="android:statusBarColor">@color/s10_bg</item>
+        <item name="android:navigationBarColor">@color/s10_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">@color/s10_text</item>
+        <item name="android:textColorSecondary">@color/s10_muted</item>
+    </style>
+</resources>
