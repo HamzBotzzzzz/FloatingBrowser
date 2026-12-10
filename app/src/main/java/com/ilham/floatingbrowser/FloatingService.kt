@@ -120,16 +120,16 @@ class FloatingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_PROJECTION_DENIED -> { onProjectionDenied(); return START_NOT_STICKY }
+            ACTION_PROJECTION_DENIED -> { onProjectionDenied(); return stopIfNoBubble() }
             // Stage 10.4: pemulihan bubble yang disembunyikan (tombol notifikasi / MainActivity).
-            ACTION_SHOW_BUBBLE -> { showHiddenBubble(); return START_NOT_STICKY }
+            ACTION_SHOW_BUBBLE -> { showHiddenBubble(); return stopIfNoBubble() }
             // Quick Access dari MainActivity: memakai fungsi mode yang sama dengan menu bubble.
             ACTION_OPEN_BROWSER, ACTION_OPEN_POINTER -> {
                 if (isRunning && bubble != null) {
                     removeModeMenu()
                     if (intent?.action == ACTION_OPEN_BROWSER) switchToBrowser() else openPointerMode()
                 }
-                return START_NOT_STICKY
+                return stopIfNoBubble()
             }
         }
         val projectionData: Intent? = if (intent?.hasExtra(EXTRA_PROJECTION_DATA) == true) {
@@ -167,6 +167,16 @@ class FloatingService : Service() {
             watchOverlayPermission()
         }
         if (projectionData != null) startProjection(projectionCode, projectionData)
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Stage 10.5: intent aksi (show bubble, buka mode, izin ditolak) yang tiba saat service baru saja
+     * dibuat tanpa bubble (mis. tombol notifikasi basi) tidak boleh meninggalkan service kosong dengan
+     * isRunning=true tanpa foreground. Service yang sudah punya bubble tidak terpengaruh.
+     */
+    private fun stopIfNoBubble(): Int {
+        if (bubble == null) stopSelf()
         return START_NOT_STICKY
     }
 

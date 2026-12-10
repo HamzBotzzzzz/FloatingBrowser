@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 10.5: warna latar adaptive icon, diambil dari rata-rata tepi gambar icon resmi. -->
+    <color name="s105_launcher_background">#323940</color>
+</resources>
