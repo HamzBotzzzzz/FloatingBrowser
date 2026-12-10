@@ -117,6 +117,16 @@ class BubbleConfigStore(context: Context) {
     fun unregisterChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.unregisterOnSharedPreferenceChangeListener(l)
 
+    /**
+     * Stealth Mode disimpan terpisah dari [BubbleConfig] agar tidak tertimpa simpanan Bubble Studio
+     * (bubble bisa keluar dari stealth lewat tap saat Studio masih terbuka dengan data lama).
+     */
+    fun isStealth(): Boolean = prefs.getBoolean(KEY_STEALTH, false)
+
+    fun setStealth(on: Boolean) {
+        prefs.edit().putBoolean(KEY_STEALTH, on).apply()
+    }
+
     fun iconImageFile(): File = File(appContext.filesDir, ICON_FILE)
 
     fun hasIconImage(): Boolean = iconImageFile().let { it.isFile && it.length() > 0L }
@@ -140,6 +150,7 @@ class BubbleConfigStore(context: Context) {
         const val KEY_SIDE = "snap_side"
         const val KEY_REMEMBER = "remember_position"
         const val KEY_VERTICAL = "vertical_percent"
+        const val KEY_STEALTH = "stealth_mode"
         const val KEY_LAST_RIGHT = "last_dock_right"
         const val KEY_LAST_Y = "last_y_ratio"
     }

@@ -36,6 +36,9 @@ class BubbleView(
     private val store = BubbleConfigStore(context)
     private val drawer = BubbleDrawer(context)
     private var cfg: BubbleConfig = store.load()
+    /** Stealth Mode: bubble tidak digambar, area sentuh tetap aktif; satu tap mengembalikannya. */
+    private var stealth = store.isStealth()
+    private var stealthTapValid = false
     private var loadedStamp = -1L
     private var iconBitmap: Bitmap? = null
     private var pad = 0
@@ -70,6 +73,7 @@ class BubbleView(
     fun applyConfig(newConfig: BubbleConfig) {
         val old = cfg
         cfg = newConfig
+        stealth = store.isStealth()
         reloadIconIfNeeded()
         computeGeometry()
         if (old.snapSide != newConfig.snapSide || old.verticalPercent != newConfig.verticalPercent) {
@@ -97,17 +101,19 @@ class BubbleView(
     }
 
     private fun computeGeometry() {
-        pad = drawer.windowPadPx(cfg)
+        // Saat stealth, ruang bayangan tidak diperlukan: window sama persis dengan area sentuh bubble.
+        pad = if (stealth) 0 else drawer.windowPadPx(cfg)
         visW = drawer.widthPx(cfg).roundToInt().coerceAtLeast(1)
         visH = drawer.heightPx(cfg).roundToInt().coerceAtLeast(1)
         params.width = visW + 2 * pad
         params.height = visH + 2 * pad
         // setShadowLayer hanya tergambar benar di layer software; tanpa bayangan tetap hardware (lebih ringan).
-        val wantLayer = if (cfg.shadow.alpha > 0) LAYER_TYPE_SOFTWARE else LAYER_TYPE_NONE
+        val wantLayer = if (cfg.shadow.alpha > 0 && !stealth) LAYER_TYPE_SOFTWARE else LAYER_TYPE_NONE
         if (layerType != wantLayer) setLayerType(wantLayer, null)
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (stealth) return // transparan sepenuhnya; window dan area sentuh tetap ada
         drawer.draw(canvas, pad.toFloat(), pad.toFloat(), cfg, pressScale)
     }
 
@@ -122,7 +128,47 @@ class BubbleView(
     private fun insideVisual(x: Float, y: Float): Boolean =
         x >= pad && x <= pad + visW && y >= pad && y <= pad + visH
 
+    /**
+     * Stealth: hanya satu tap (tanpa bergeser) pada kotak bubble yang bereaksi, yaitu keluar dari stealth.
+     * Tidak ada drag, sehingga posisi bubble tidak berubah selama stealth.
+     */
+    private fun handleStealthTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!insideVisual(event.x, event.y)) return false
+                stealthTapValid = true
+                downRawX = event.rawX
+                downRawY = event.rawY
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(event.rawX - downRawX) > touchSlop || abs(event.rawY - downRawY) > touchSlop) stealthTapValid = false
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val valid = stealthTapValid && insideVisual(event.x, event.y)
+                stealthTapValid = false
+                if (valid) exitStealth()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                stealthTapValid = false
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun exitStealth() {
+        stealth = false
+        store.setStealth(false)
+        computeGeometry()
+        restorePosition() // posisi visual tetap sama; hanya padding bayangan yang kembali
+        invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (stealth) return handleStealthTouch(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // Hanya kotak visual bubble yang responsif; ruang bayangan transparan diabaikan.

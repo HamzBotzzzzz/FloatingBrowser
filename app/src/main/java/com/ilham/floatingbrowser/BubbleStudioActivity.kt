@@ -46,6 +46,9 @@ class BubbleStudioActivity : Activity(), BubblePreviewView.Listener {
     private lateinit var verticalBar: SeekBar
     private lateinit var verticalValue: TextView
 
+    private lateinit var stealthSwitch: Switch
+    private var syncingStealth = false
+
     private val saveRunnable = Runnable { store.save(cfg) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +81,8 @@ class BubbleStudioActivity : Activity(), BubblePreviewView.Listener {
     override fun onResume() {
         super.onResume()
         // Sesi hangus selagi di background (mis. STOP dari notifikasi): kembali ke MainActivity yang meminta password.
-        if (!blocked && !AuthSession.isValid) finish()
+        if (!blocked && !AuthSession.isValid) { finish(); return }
+        if (!blocked) syncStealthFromStore()
     }
 
     override fun onPause() {
@@ -216,6 +220,15 @@ class BubbleStudioActivity : Activity(), BubblePreviewView.Listener {
         verticalBar = bar
         verticalValue = value
 
+        // STEALTH
+        val stealthCard = section(R.string.studio_sec_stealth)
+        val (stealthRow, sw) = switchRow(R.string.studio_stealth, R.string.studio_stealth_sub, store.isStealth(), 0) { now ->
+            setStealth(now)
+        }
+        stealthSwitch = sw
+        stealthCard.addView(stealthRow)
+        preview.setStealth(store.isStealth())
+
         controls.addView(TextView(this).apply {
             text = getString(R.string.studio_saved_note)
             setTextColor(getColor(R.color.s10_muted))
@@ -224,37 +237,58 @@ class BubbleStudioActivity : Activity(), BubblePreviewView.Listener {
         })
     }
 
-    private fun rememberRow(): View {
+    private fun switchRow(titleRes: Int, subRes: Int, checked: Boolean, topMarginDp: Int, onChange: (Boolean) -> Unit): Pair<View, Switch> {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(14) }
+                .apply { topMargin = dp(topMarginDp) }
         }
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         texts.addView(TextView(this).apply {
-            text = getString(R.string.studio_remember)
+            text = getString(titleRes)
             setTextColor(getColor(R.color.s10_text)); textSize = 14f; setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
         texts.addView(TextView(this).apply {
-            text = getString(R.string.studio_remember_sub)
+            text = getString(subRes)
             setTextColor(getColor(R.color.s10_muted)); textSize = 12f
         })
         val sw = Switch(this).apply {
-            isChecked = cfg.rememberPosition
+            isChecked = checked
             val on = getColor(R.color.s10_line)
             val off = getColor(R.color.s10_muted)
-            val checked = intArrayOf(android.R.attr.state_checked)
-            thumbTintList = ColorStateList(arrayOf(checked, intArrayOf()), intArrayOf(on, off))
-            trackTintList = ColorStateList(arrayOf(checked, intArrayOf()), intArrayOf(0xFF8A8A8E.toInt(), getColor(R.color.s10_stroke)))
-            setOnCheckedChangeListener { _, checkedNow -> update { it.copy(rememberPosition = checkedNow) } }
+            val checkedState = intArrayOf(android.R.attr.state_checked)
+            thumbTintList = ColorStateList(arrayOf(checkedState, intArrayOf()), intArrayOf(on, off))
+            trackTintList = ColorStateList(arrayOf(checkedState, intArrayOf()), intArrayOf(0xFF8A8A8E.toInt(), getColor(R.color.s10_stroke)))
+            setOnCheckedChangeListener { _, now -> if (!syncingStealth) onChange(now) }
         }
         row.addView(texts)
         row.addView(sw)
-        return row
+        return row to sw
+    }
+
+    private fun rememberRow(): View =
+        switchRow(R.string.studio_remember, R.string.studio_remember_sub, cfg.rememberPosition, 14) { now ->
+            update { it.copy(rememberPosition = now) }
+        }.first
+
+    private fun setStealth(on: Boolean) {
+        store.setStealth(on)
+        preview.setStealth(on)
+        if (on) Toast.makeText(this, R.string.studio_stealth_on_toast, Toast.LENGTH_LONG).show()
+    }
+
+    /** Stealth bisa diubah dari bubble (tap) selagi Studio di background; samakan tampilan saklar. */
+    private fun syncStealthFromStore() {
+        if (!::stealthSwitch.isInitialized) return
+        val on = store.isStealth()
+        syncingStealth = true
+        stealthSwitch.isChecked = on
+        syncingStealth = false
+        preview.setStealth(on)
     }
 
     // ---------------------------------------------------------------- Helper UI

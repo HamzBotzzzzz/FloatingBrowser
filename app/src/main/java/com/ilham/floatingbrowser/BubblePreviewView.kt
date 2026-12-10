@@ -30,6 +30,14 @@ class BubblePreviewView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val drawer = BubbleDrawer(context)
     private var config = BubbleConfig()
+    private var stealth = false
+    private val stealthLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(R.color.s10_muted)
+        textSize = 11f * resources.displayMetrics.scaledDensity
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+        letterSpacing = 0.15f
+    }
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.s10_surface) }
@@ -73,6 +81,13 @@ class BubblePreviewView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Stealth ON: bubble di preview digambar samar agar tetap bisa diatur; di layar sebenarnya tidak terlihat. */
+    fun setStealth(on: Boolean) {
+        if (stealth == on) return
+        stealth = on
+        invalidate()
+    }
+
     fun setIconBitmap(bitmap: android.graphics.Bitmap?) {
         drawer.iconBitmap = bitmap
         invalidate()
@@ -109,7 +124,11 @@ class BubblePreviewView(context: Context) : View(context) {
         canvas.drawLine(0f, 0f, 0f, height.toFloat(), guidePaint)
         canvas.drawLine(width.toFloat(), 0f, width.toFloat(), height.toFloat(), guidePaint)
 
-        drawer.draw(canvas, currentLeft(), currentTop(), config, pressScale)
+        val shown = if (stealth) config.copy(opacityPct = STEALTH_GHOST_OPACITY) else config
+        drawer.draw(canvas, currentLeft(), currentTop(), shown, pressScale)
+        if (stealth) {
+            canvas.drawText(context.getString(R.string.studio_preview_stealth), width / 2f, height - 14f * density, stealthLabel)
+        }
         canvas.restoreToCount(save)
         canvas.drawRoundRect(panelRect, radius, radius, panelStroke)
     }
@@ -197,6 +216,10 @@ class BubblePreviewView(context: Context) : View(context) {
             addUpdateListener { pressScale = it.animatedValue as Float; invalidate() }
             start()
         }
+    }
+
+    private companion object {
+        const val STEALTH_GHOST_OPACITY = 22
     }
 
     override fun onDetachedFromWindow() {

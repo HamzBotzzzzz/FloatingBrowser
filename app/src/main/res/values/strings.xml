@@ -142,5 +142,11 @@
     <string name="studio_value_pct">%1$d%%</string>
     <string name="studio_pick_failed">Gambar tidak dapat dipakai. Pilih gambar lain.</string>
     <string name="studio_pick_open_failed">Galeri tidak dapat dibuka.</string>
-    <string name="studio_saved_note">Pengaturan tersimpan otomatis. Bubble aktif memakainya mulai Stage 10.2.</string>
+    <string name="studio_saved_note">Pengaturan tersimpan otomatis dan langsung diterapkan ke bubble yang aktif.</string>
+    <!-- Stage 10.3: Stealth Mode -->
+    <string name="studio_sec_stealth">STEALTH</string>
+    <string name="studio_stealth">Stealth Mode</string>
+    <string name="studio_stealth_sub">Sembunyikan bubble sepenuhnya. Ketuk posisi bubble sekali untuk mengembalikan.</string>
+    <string name="studio_stealth_on_toast">Stealth ON. Bubble tak terlihat; ketuk posisinya untuk mengembalikan.</string>
+    <string name="studio_preview_stealth">STEALTH ON</string>
 </resources>
