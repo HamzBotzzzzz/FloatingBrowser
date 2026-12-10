@@ -213,9 +213,11 @@
                         android:text="@string/s10_bubble_studio_sub" />
                 </LinearLayout>
 
-                <TextView
-                    style="@style/S10Tag"
-                    android:text="@string/s10_soon" />
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_s10_chevron" />
             </LinearLayout>
 
             <View style="@style/S10Divider" />

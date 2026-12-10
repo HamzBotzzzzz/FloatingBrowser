@@ -77,8 +77,10 @@ class MainActivity : Activity() {
         tileBrowser.setOnClickListener { sendModeAction(FloatingService.ACTION_OPEN_BROWSER) }
         tilePointer.setOnClickListener { sendModeAction(FloatingService.ACTION_OPEN_POINTER) }
 
-        // Bubble Studio dan Appearance dikerjakan di tahap berikutnya.
-        findViewById<View>(R.id.row_bubble_studio).setOnClickListener { showSoon() }
+        // Appearance dikerjakan di tahap berikutnya; Bubble Studio = Stage 10.1.
+        findViewById<View>(R.id.row_bubble_studio).setOnClickListener {
+            startActivity(Intent(this, BubbleStudioActivity::class.java))
+        }
         findViewById<View>(R.id.row_appearance).setOnClickListener { showSoon() }
         findViewById<View>(R.id.row_permissions).setOnClickListener { onPermissionsClicked() }
     }
