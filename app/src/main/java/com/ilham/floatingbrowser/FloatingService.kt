@@ -71,6 +71,16 @@ class FloatingService : Service() {
     private val session by lazy { SessionStore(this) }
     private var lastRecoveryAt = 0L
 
+    // Stage 10.2: konfigurasi dari Bubble Studio diterapkan ke bubble aktif tanpa restart service.
+    private val bubbleStore by lazy { BubbleConfigStore(this) }
+    private val applyBubbleConfig = Runnable { bubble?.applyConfig(bubbleStore.load()) }
+    private val bubbleConfigListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && key.startsWith(BubbleConfig.LAST_POSITION_KEY_PREFIX)) return@OnSharedPreferenceChangeListener
+        // Satu penyimpanan mengubah banyak kunci; gabungkan menjadi satu penerapan.
+        mainHandler.removeCallbacks(applyBubbleConfig)
+        mainHandler.postDelayed(applyBubbleConfig, BUBBLE_APPLY_DELAY_MS)
+    }
+
     private enum class Mode { NONE, BROWSER, POINTER }
     private var activeMode = Mode.NONE
     private var modeMenu: ModeMenuWindow? = null
@@ -100,6 +110,7 @@ class FloatingService : Service() {
         createNotificationChannel()
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
+        bubbleStore.registerChangeListener(bubbleConfigListener)
         isRunning = true
         stateListener?.invoke()
     }
@@ -171,6 +182,7 @@ class FloatingService : Service() {
     }
 
     override fun onDestroy() {
+        bubbleStore.unregisterChangeListener(bubbleConfigListener)
         appOps?.stopWatchingMode(overlayOpListener)
         appOps = null
         mainHandler.removeCallbacksAndMessages(null)
@@ -195,21 +207,18 @@ class FloatingService : Service() {
     // ---------------------------------------------------------------- Bubble
 
     private fun showBubble(): Boolean {
-        val size = (BUBBLE_SIZE_DP * resources.displayMetrics.density).roundToInt()
+        // Ukuran dan posisi awal ditentukan BubbleView dari konfigurasi Bubble Studio.
         val params = WindowManager.LayoutParams(
-            size,
-            size,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
         }
-
-        val area = usableBounds(windowManager, resources)
-        params.x = area.right - size
-        params.y = area.top + (area.height() * 0.3f).roundToInt()
 
         val view = BubbleView(this, windowManager, params) { onBubbleTap() }
         return try {
@@ -833,7 +842,7 @@ class FloatingService : Service() {
         private const val TAG = "FloatingService"
         private const val CHANNEL_ID = "floating_service"
         private const val NOTIFICATION_ID = 1
-        private const val BUBBLE_SIZE_DP = 52
+        private const val BUBBLE_APPLY_DELAY_MS = 40L
         private const val REFIT_DELAY_MS = 300L
         private const val RECOVERY_WINDOW_MS = 5000L
 

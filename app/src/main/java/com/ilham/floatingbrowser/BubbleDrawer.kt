@@ -34,6 +34,10 @@ class BubbleDrawer(private val context: Context) {
     /** Gambar galeri yang sudah di-decode; null bila belum ada. */
     var iconBitmap: Bitmap? = null
 
+    /** Ruang transparan di sekeliling bubble agar bayangan tidak terpotong window (0 bila tanpa bayangan). */
+    fun windowPadPx(c: BubbleConfig): Int =
+        if (c.shadow.alpha == 0) 0 else Math.ceil(((c.shadow.radiusDp + c.shadow.dyDp) * density).toDouble()).toInt()
+
     fun widthPx(c: BubbleConfig): Float = c.widthDp() * density
     fun heightPx(c: BubbleConfig): Float = c.heightDp() * density
 

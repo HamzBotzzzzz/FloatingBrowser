@@ -45,6 +45,7 @@ data class BubbleConfig(
     fun heightDp(): Float = if (shape == BubbleShape.PILL) sizeDp * PILL_RATIO else sizeDp.toFloat()
 
     companion object {
+        const val LAST_POSITION_KEY_PREFIX = "last_"
         const val MIN_SIZE_DP = 36
         const val MAX_SIZE_DP = 90
         const val DEFAULT_SIZE_DP = 52
@@ -94,6 +95,28 @@ class BubbleConfigStore(context: Context) {
             .apply()
     }
 
+    /** Posisi terakhir yang dipilih pengguna dengan drag (dipakai bila "Ingat posisi terakhir" aktif). */
+    fun saveLastPosition(dockRight: Boolean, yRatio: Float) {
+        prefs.edit().putBoolean(KEY_LAST_RIGHT, dockRight).putFloat(KEY_LAST_Y, yRatio).apply()
+    }
+
+    /** Pair(dockRight, yRatio 0..1) atau null bila belum pernah disimpan. */
+    fun loadLastPosition(): Pair<Boolean, Float>? {
+        if (!prefs.contains(KEY_LAST_Y)) return null
+        return Pair(prefs.getBoolean(KEY_LAST_RIGHT, true), prefs.getFloat(KEY_LAST_Y, 0.3f).coerceIn(0f, 1f))
+    }
+
+    fun clearLastPosition() {
+        prefs.edit().remove(KEY_LAST_RIGHT).remove(KEY_LAST_Y).apply()
+    }
+
+    /** Listener dipanggil di main thread. Perubahan kunci "last_*" (posisi) tidak perlu dirender ulang. */
+    fun registerChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(l)
+
+    fun unregisterChangeListener(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(l)
+
     fun iconImageFile(): File = File(appContext.filesDir, ICON_FILE)
 
     fun hasIconImage(): Boolean = iconImageFile().let { it.isFile && it.length() > 0L }
@@ -117,5 +140,7 @@ class BubbleConfigStore(context: Context) {
         const val KEY_SIDE = "snap_side"
         const val KEY_REMEMBER = "remember_position"
         const val KEY_VERTICAL = "vertical_percent"
+        const val KEY_LAST_RIGHT = "last_dock_right"
+        const val KEY_LAST_Y = "last_y_ratio"
     }
 }

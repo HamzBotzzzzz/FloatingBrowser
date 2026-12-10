@@ -394,6 +394,7 @@ class BubbleStudioActivity : Activity(), BubblePreviewView.Listener {
     private fun resetToDefault() {
         handler.removeCallbacks(saveRunnable)
         cfg = BubbleConfig()
+        store.clearLastPosition()
         store.save(cfg)
         recreate()
     }
@@ -489,7 +490,7 @@ class BubbleStudioActivity : Activity(), BubblePreviewView.Listener {
 
     private companion object {
         const val REQUEST_PICK = 2101
-        const val SAVE_DELAY_MS = 250L
+        const val SAVE_DELAY_MS = 120L
         const val MAX_ICON_PX = 256
     }
 }
