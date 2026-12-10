@@ -12,8 +12,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
@@ -24,6 +26,12 @@ class MainActivity : Activity() {
     private lateinit var stopButton: Button
     private lateinit var storageText: TextView
     private lateinit var storageButton: Button
+    private lateinit var statusPill: View
+    private lateinit var statusDot: View
+    private lateinit var statusBadge: TextView
+    private lateinit var tileBrowser: View
+    private lateinit var tilePointer: View
+    private lateinit var permSummary: TextView
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -50,11 +58,94 @@ class MainActivity : Activity() {
         storageText = findViewById(R.id.storage_text)
         storageButton = findViewById(R.id.btn_storage)
 
+        statusPill = findViewById(R.id.status_pill)
+        statusDot = findViewById(R.id.status_dot)
+        statusBadge = findViewById(R.id.status_badge)
+        tileBrowser = findViewById(R.id.tile_browser)
+        tilePointer = findViewById(R.id.tile_pointer)
+        permSummary = findViewById(R.id.perm_summary)
+
         showLogoIfAvailable()
+        constrainContentWidth()
+        showVersion()
 
         activateButton.setOnClickListener { onActivateClicked() }
         stopButton.setOnClickListener { stopFloatingService() }
         storageButton.setOnClickListener { onStorageClicked() }
+
+        // Quick Access memakai fungsi mode yang sudah ada di FloatingService.
+        tileBrowser.setOnClickListener { sendModeAction(FloatingService.ACTION_OPEN_BROWSER) }
+        tilePointer.setOnClickListener { sendModeAction(FloatingService.ACTION_OPEN_POINTER) }
+
+        // Appearance dikerjakan di tahap berikutnya; Bubble Studio = Stage 10.1.
+        findViewById<View>(R.id.row_bubble_studio).setOnClickListener {
+            startActivity(Intent(this, BubbleStudioActivity::class.java))
+        }
+        findViewById<View>(R.id.row_appearance).setOnClickListener { showSoon() }
+        findViewById<View>(R.id.row_permissions).setOnClickListener { onPermissionsClicked() }
+    }
+
+    /** Di layar lebar/landscape konten dibatasi ~560dp dan di tengah agar tetap nyaman dibaca. */
+    private fun constrainContentWidth() {
+        val root = findViewById<LinearLayout>(R.id.content_root)
+        val density = resources.displayMetrics.density
+        val widthDp = resources.displayMetrics.widthPixels / density
+        val minPad = (20 * density).toInt()
+        val extra = ((widthDp - 560f) / 2f * density).toInt()
+        val side = if (extra > minPad) extra else minPad
+        root.setPadding(side, root.paddingTop, side, root.paddingBottom)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showVersion() {
+        val name = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) {
+            null
+        }
+        findViewById<TextView>(R.id.version_text).text =
+            if (name.isNullOrBlank()) "" else getString(R.string.s10_version, name)
+    }
+
+    private fun showSoon() {
+        Toast.makeText(this, R.string.s10_toast_soon, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Hanya bisa bila service berjalan; Activity ditaruh di belakang agar overlay terlihat di atas aplikasi lain. */
+    private fun sendModeAction(action: String) {
+        if (!FloatingService.isRunning) {
+            Toast.makeText(this, R.string.s10_quick_need_service, Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startService(Intent(this, FloatingService::class.java).setAction(action))
+            moveTaskToBack(true)
+        } catch (e: RuntimeException) {
+            Toast.makeText(this, R.string.s7_toast_start_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Izin yang masih kurang ditangani dulu; bila semua lengkap, buka halaman izin aplikasi. */
+    private fun onPermissionsClicked() {
+        when {
+            !Settings.canDrawOverlays(this) -> startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+            !StorageAccess.hasAccess(this) -> onStorageClicked()
+            else -> try {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                )
+            } catch (e: RuntimeException) {
+                Toast.makeText(this, R.string.toast_settings_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun updatePermissionSummary() {
+        val overlay = getString(if (Settings.canDrawOverlays(this)) R.string.s10_perm_ok else R.string.s10_perm_no)
+        val storage = getString(if (StorageAccess.hasAccess(this)) R.string.s10_perm_ok else R.string.s10_perm_no)
+        permSummary.text = getString(R.string.s10_perm_summary, overlay, storage)
     }
 
     /**
@@ -253,8 +344,18 @@ class MainActivity : Activity() {
         if (blocked) return
         val running = FloatingService.isRunning
         statusText.setText(if (running) R.string.status_active else R.string.status_inactive)
+        statusBadge.setText(if (running) R.string.s10_on else R.string.s10_off)
+        statusBadge.setTextColor(getColor(if (running) R.color.s10_on_light else R.color.s10_muted))
+        statusPill.setBackgroundResource(if (running) R.drawable.bg_s10_pill_on else R.drawable.bg_s10_pill_off)
+        statusDot.setBackgroundResource(if (running) R.drawable.bg_s10_dot_on else R.drawable.bg_s10_dot_off)
         activateButton.isEnabled = !running
+        activateButton.visibility = if (running) View.GONE else View.VISIBLE
         stopButton.visibility = if (running) View.VISIBLE else View.GONE
+        tileBrowser.isEnabled = running
+        tilePointer.isEnabled = running
+        tileBrowser.alpha = if (running) 1f else 0.5f
+        tilePointer.alpha = if (running) 1f else 0.5f
+        updatePermissionSummary()
     }
 
     private companion object {

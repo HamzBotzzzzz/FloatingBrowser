@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="s10_bg">#0E0E0F</color>
+    <color name="s10_surface">#1A1A1C</color>
+    <color name="s10_surface_alt">#242427</color>
+    <color name="s10_stroke">#3A3A3F</color>
+    <color name="s10_line">#F5F5F5</color>
+    <color name="s10_shadow">#4A4A4F</color>
+    <color name="s10_text">#F5F5F5</color>
+    <color name="s10_muted">#9A9AA0</color>
+    <color name="s10_on_light">#0E0E0F</color>
+    <color name="s10_disabled_bg">#2A2A2D</color>
+    <color name="s10_disabled_text">#6B6B70</color>
+</resources>

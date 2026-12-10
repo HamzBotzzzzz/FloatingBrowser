@@ -108,6 +108,14 @@ class FloatingService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_PROJECTION_DENIED -> { onProjectionDenied(); return START_NOT_STICKY }
+            // Quick Access dari MainActivity: memakai fungsi mode yang sama dengan menu bubble.
+            ACTION_OPEN_BROWSER, ACTION_OPEN_POINTER -> {
+                if (isRunning && bubble != null) {
+                    removeModeMenu()
+                    if (intent?.action == ACTION_OPEN_BROWSER) switchToBrowser() else openPointerMode()
+                }
+                return START_NOT_STICKY
+            }
         }
         val projectionData: Intent? = if (intent?.hasExtra(EXTRA_PROJECTION_DATA) == true) {
             if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
@@ -816,6 +824,8 @@ class FloatingService : Service() {
         private const val OVERLAY_SETTLE_MS = 300L
         private const val AI_CHECK_DELAY_MS = 25000L
         const val ACTION_STOP = "com.ilham.floatingbrowser.action.STOP"
+        const val ACTION_OPEN_BROWSER = "com.ilham.floatingbrowser.action.OPEN_BROWSER"
+        const val ACTION_OPEN_POINTER = "com.ilham.floatingbrowser.action.OPEN_POINTER"
         const val ACTION_PROJECTION_DENIED = "com.ilham.floatingbrowser.action.PROJECTION_DENIED"
         const val EXTRA_PROJECTION_CODE = "projection_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"

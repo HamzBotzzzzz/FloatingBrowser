@@ -53,9 +53,16 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Stage 10.1: Bubble Studio (hanya dibuka dari MainActivity, sesi password wajib). -->
+        <activity
+            android:name=".BubbleStudioActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FloatingBrowser.Control" />
+
         <activity
             android:name=".MainActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:theme="@style/Theme.FloatingBrowser.Control" />
 
         <!--
             Menyajikan file dari shared storage ke WebView sebagai content:// (hanya baca).
