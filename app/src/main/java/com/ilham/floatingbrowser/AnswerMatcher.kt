@@ -156,7 +156,7 @@ object AnswerMatcher {
 
         // ---- LABEL polos: seluruh respons hanya label
         if (plainLines.size == 1) {
-            BARE.find(plainLines[0])?.let { m ->
+            BARE.find(plainLines[0])?.also { m ->
                 val tok = if (m.groupValues[1].isNotEmpty()) m.groupValues[1] else m.groupValues[2]
                 val res = resolveLabel(tok, options, optNorm)
                 if (res.idxs.isNotEmpty()) ev.add(Ev(Tier.BARE_LABEL, res.idxs, plainLines[0], byPosition = res.byPosition))
