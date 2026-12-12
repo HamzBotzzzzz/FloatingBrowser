@@ -110,6 +110,7 @@ class FloatingService : Service() {
     private val uiListener = object : UiActionController.Listener {
         override fun onStatus(questionId: String, status: UiInteractionStatus) {
             Log.d(TAG, "UI [$questionId] -> $status")
+            if (autoActive) autoController.onUiStatus(questionId, status) // Stage 17
         }
 
         override fun onResult(result: UiInteractionResult) {
@@ -117,6 +118,7 @@ class FloatingService : Service() {
                 "pilihan=${result.selectedOptionLabel} terkonfirmasi=${result.selectionConfirmed} " +
                 "navigasi=${result.navigationType} terkonfirmasi=${result.navigationConfirmed} catatan=${result.notes}")
             if (!isRunning) return
+            if (autoActive) { autoController.onUiResult(result); return } // Stage 17: batch memegang hasil; tanpa toast per soal
             val msg = when (result.status) {
                 UiInteractionStatus.COMPLETED -> getString(R.string.s16_completed, result.selectedOptionLabel.orEmpty())
                 UiInteractionStatus.SELECTED -> getString(R.string.s16_selected, result.selectedOptionLabel.orEmpty())
@@ -124,6 +126,96 @@ class FloatingService : Service() {
                 else -> getString(R.string.s16_failed, result.reason?.name.orEmpty())
             }
             Toast.makeText(this@FloatingService, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Stage 17: Automatic Answer. Controller/state/lifecycle sendiri (tidak bergantung pada Pointer Overlay) yang hanya
+    // MENYAMBUNG ke mesin Stage 11-16 lewat autoPorts. Dibuat di onCreate, hidup selama service hidup; jendelanya terpisah.
+    private lateinit var autoController: AutomaticAnswerController
+    private var autoWindow: AutomaticAnswerWindow? = null
+    private var autoWindowX: Int? = null
+    private var autoWindowY: Int? = null
+    // Area baca terakhir yang dikonfirmasi lewat Pointer (hanya DIBACA; konfigurasi Pointer tidak diubah). Null -> layar penuh.
+    private var lastPointerRegion: RectF? = null
+    private val autoActive: Boolean get() = ::autoController.isInitialized && autoController.isActive
+    private val autoPorts = object : AutoAnswerPorts {
+        override fun startBlocker(): AutoStopReason? = when {
+            !AccessibilityReaderService.isReady(this@FloatingService) -> AutoStopReason.NOT_READY_ACCESSIBILITY
+            activeMode == Mode.POINTER || pointerOverlay != null || pendingCaptureRect != null ||
+                extraction.isBusy || aiProvider.isActive || uiController.isBusy -> AutoStopReason.BUSY_OTHER_FEATURE
+            else -> null
+        }
+
+        override fun prepareForExtraction() {
+            // Aplikasi target harus terlihat: jendela AI disembunyikan, bubble disembunyikan selama batch.
+            if (activeMode == Mode.BROWSER) { browserWindow?.hide(); activeMode = Mode.NONE }
+            bubble?.visibility = View.GONE
+            mainHandler.removeCallbacks(aiCheckRunnable)
+        }
+
+        override fun startExtraction(): Boolean {
+            if (extraction.isBusy) return false
+            val size = realScreenSize(windowManager)
+            val region = lastPointerRegion?.let { RectF(it) } ?: RectF(0f, 0f, size.x.toFloat(), size.y.toFloat())
+            val usePrimary = screenGrabber?.isActive == true
+            // Jendela sendiri tidak boleh ikut tertangkap OCR (Accessibility sudah melewati jendela milik aplikasi ini).
+            if (usePrimary) autoWindow?.setCaptureHidden(true)
+            val started = extraction.start(region, usePrimary)
+            if (!started) autoWindow?.setCaptureHidden(false)
+            return started
+        }
+
+        override fun cancelExtraction() {
+            extraction.cancel()
+            autoWindow?.setCaptureHidden(false)
+        }
+
+        override fun parse(text: String): ParsedQuestion = QuestionParser.parse(text, cfg = parserConfig)
+
+        override fun sendToAi(parsed: ParsedQuestion): AutoSendOutcome {
+            val outcome = when (dispatchToAiMode(parsed)) {
+                AiDispatch.SENT -> AutoSendOutcome.SENT
+                AiDispatch.NO_INTERNET -> AutoSendOutcome.NO_INTERNET
+                AiDispatch.BROWSER_UNAVAILABLE -> AutoSendOutcome.BROWSER_UNAVAILABLE
+                AiDispatch.FAILED -> AutoSendOutcome.FAILED
+            }
+            if (outcome == AutoSendOutcome.SENT) {
+                raiseAutoWindow() // jendela browser baru tampil; Automatic Answer tetap di atas
+            } else if (activeMode == Mode.BROWSER) {
+                activeMode = Mode.NONE // pengiriman gagal setelah mode diset: jangan tertinggal di BROWSER tanpa jendela
+            }
+            return outcome
+        }
+
+        override fun cancelAi() { aiProvider.cancel() }
+
+        override fun match(parsed: ParsedQuestion, ai: AiResponseResult): AnswerMatchResult {
+            val am = AnswerMatcher.match(parsed, ai)
+            answerStore.update(am)
+            Log.i(TAG, "Auto: pencocokan $am")
+            return am
+        }
+
+        override fun prepareForInteraction() {
+            // Tampilkan kembali aplikasi target (WebView dipertahankan, hanya jendelanya disembunyikan).
+            browserWindow?.hide()
+            if (activeMode == Mode.BROWSER) activeMode = Mode.NONE
+            mainHandler.removeCallbacks(aiCheckRunnable)
+        }
+
+        override fun startInteraction(parsed: ParsedQuestion, match: AnswerMatchResult, activeQuestionId: () -> String?): Boolean {
+            if (uiController.isBusy) return false
+            val size = realScreenSize(windowManager)
+            navScreenW = size.x
+            navScreenH = size.y
+            return uiController.run(parsed, match, activeQuestionId, true)
+        }
+
+        override fun cancelInteraction() { if (::uiController.isInitialized) uiController.cancel() }
+
+        override fun onFinished() {
+            autoWindow?.setCaptureHidden(false)
+            if (activeMode != Mode.BROWSER) revealBubble() // jendela AI yang masih tampil tetap menyembunyikan bubble seperti Browser Mode
         }
     }
 
@@ -157,6 +249,8 @@ class FloatingService : Service() {
 
         override fun onResult(result: AiResponseResult) {
             if (!isRunning) return
+            // Stage 17: bila batch Automatic Answer aktif, hasil Stage 12 menjadi miliknya (pencocokan lewat port; Stage 14 dideteksi oleh Stage 16).
+            if (autoActive) { autoController.onAiResult(result); return }
             val message = if (result.isSuccess) {
                 getString(R.string.s12_ok, result.responseText.length)
             } else {
@@ -194,7 +288,13 @@ class FloatingService : Service() {
 
     private val extractionListener = object : HybridExtractionController.Listener {
         override fun onSuccess(text: String, source: HybridExtractionController.Source) {
-            if (!isRunning || activeMode != Mode.POINTER) return
+            if (!isRunning) return
+            if (autoActive) { // Stage 17: hasil Stage 11 untuk batch; jalur Pointer di bawah tidak tersentuh
+                autoWindow?.setCaptureHidden(false)
+                autoController.onExtractionSuccess(text)
+                return
+            }
+            if (activeMode != Mode.POINTER) return
             Log.i(TAG, "Ekstraksi berhasil via $source (${text.length} karakter)")
             // Stage 13: Ekstraksi (Stage 11) -> Question Parser -> (hanya VALID) -> AI Request (Stage 12).
             val parsed = QuestionParser.parse(text, cfg = parserConfig)
@@ -208,7 +308,18 @@ class FloatingService : Service() {
         }
 
         override fun onFailure(reason: HybridExtractionController.Failure) {
-            if (!isRunning || activeMode != Mode.POINTER) return
+            if (!isRunning) return
+            if (autoActive) { // Stage 17
+                autoWindow?.setCaptureHidden(false)
+                autoController.onExtractionFailure(when (reason) {
+                    HybridExtractionController.Failure.NOTHING_READABLE -> AutoExtractFailure.NOTHING_READABLE
+                    HybridExtractionController.Failure.NOTHING_READABLE_A11Y_OFF,
+                    HybridExtractionController.Failure.A11Y_NOT_CONNECTED -> AutoExtractFailure.A11Y_UNAVAILABLE
+                    HybridExtractionController.Failure.A11Y_TIMEOUT -> AutoExtractFailure.A11Y_TIMEOUT
+                })
+                return
+            }
+            if (activeMode != Mode.POINTER) return
             val message = when (reason) {
                 HybridExtractionController.Failure.NOTHING_READABLE -> R.string.s11_err_nothing
                 HybridExtractionController.Failure.NOTHING_READABLE_A11Y_OFF -> R.string.s11_err_nothing_a11y_off
@@ -289,6 +400,15 @@ class FloatingService : Service() {
             cfg = UiInteractionConfig(),
             listener = uiListener
         )
+        autoController = AutomaticAnswerController(
+            main = object : NavigationMainPoster {
+                override fun post(r: Runnable) { mainHandler.post(r) }
+                override fun postDelayed(r: Runnable, delayMs: Long) { mainHandler.postDelayed(r, delayMs) }
+                override fun remove(r: Runnable) { mainHandler.removeCallbacks(r) }
+            },
+            ports = autoPorts,
+            onChanged = { snapshot -> autoWindow?.render(snapshot) }
+        )
         createNotificationChannel()
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
@@ -316,6 +436,11 @@ class FloatingService : Service() {
             }
             ACTION_STOP_UI_CYCLE -> {
                 if (::uiController.isInitialized) uiController.cancel()
+                return stopIfNoBubble()
+            }
+            // Stage 17: hentikan batch Automatic Answer (mis. adb). Aman dipanggil kapan saja.
+            ACTION_STOP_AUTO_ANSWER -> {
+                if (::autoController.isInitialized) autoController.stop()
                 return stopIfNoBubble()
             }
             // Quick Access dari MainActivity: memakai fungsi mode yang sama dengan menu bubble.
@@ -389,6 +514,7 @@ class FloatingService : Service() {
         bubble?.restorePosition()
         browserWindow?.fitToScreen()
         fileManager?.fitToScreen()
+        autoWindow?.refit()
     }
 
     override fun onDestroy() {
@@ -397,6 +523,7 @@ class FloatingService : Service() {
         appOps = null
         mainHandler.removeCallbacksAndMessages(null)
         removeModeMenu()
+        releaseAutoAnswer() // Stage 17: lepas timer batch + tutup jendela sebelum mesin yang dipakainya dilepas
         invalidateOcr()
         extraction.release()
         if (::navigationController.isInitialized) navigationController.release()
@@ -473,6 +600,7 @@ class FloatingService : Service() {
         val menu = ModeMenuWindow(this,
             onBrowser = { switchToBrowser() },
             onPointer = { openPointerMode() },
+            onAutomatic = { openAutoAnswer() },
             onHide = { hideBubble() },
             onSettings = { openBubbleSettings() },
             onOutside = { menuOutsideAt = SystemClock.uptimeMillis(); closeModeMenu() },
@@ -552,6 +680,10 @@ class FloatingService : Service() {
 
     /** Pointer Mode: overlay langsung tampil. Sesi MediaProjection sudah disiapkan saat aktivasi. */
     private fun openPointerMode() {
+        if (autoActive) { // Stage 17: ekstraksi/AI sedang dipakai batch; Pointer tidak boleh berbagi mesin yang sama
+            Toast.makeText(this, R.string.s17_toast_pointer_busy, Toast.LENGTH_LONG).show()
+            return
+        }
         invalidateOcr()
         aiProvider.cancel() // pertanyaan baru menggantikan penantian respons sebelumnya
         closePointerOverlay()
@@ -896,6 +1028,7 @@ class FloatingService : Service() {
      */
     private fun confirmSelection(screenRect: RectF) {
         if (extraction.isBusy) return // satu permintaan aktif; ✓ ganda tidak membuat pengiriman kedua
+        lastPointerRegion = RectF(screenRect) // Stage 17: area baca yang dipakai Automatic Answer (hanya salinan)
         savedSelection = pointerOverlay?.selectionSnapshot()
         val grabber = screenGrabber
         if (grabber != null && grabber.isActive) {
@@ -948,7 +1081,7 @@ class FloatingService : Service() {
         // Beri waktu frame baru dirender setelah overlay dilepas.
         mainHandler.postDelayed({
             if (session.cancelled) return@postDelayed
-            if (!isRunning || activeMode != Mode.POINTER) { extraction.cancel(); return@postDelayed }
+            if (!isRunning || (activeMode != Mode.POINTER && !autoActive)) { extraction.cancel(); return@postDelayed }
             ocrExecutor.execute {
                 var bitmap: Bitmap? = null
                 try {
@@ -1037,10 +1170,22 @@ class FloatingService : Service() {
      * selector DOM dan tidak ada clipboard: pertanyaan ikut di URL sehingga langsung diproses.
      */
     private fun sendToAiMode(parsedIn: ParsedQuestion) {
-        if (!hasInternet()) {
-            failAndRetry("Tidak ada koneksi internet. Sambungkan lalu tekan ✓ lagi.")
-            return
+        when (dispatchToAiMode(parsedIn)) {
+            AiDispatch.SENT -> Unit
+            AiDispatch.NO_INTERNET -> failAndRetry("Tidak ada koneksi internet. Sambungkan lalu tekan ✓ lagi.")
+            AiDispatch.BROWSER_UNAVAILABLE -> failAndRetry("Browser tidak dapat dibuka. Coba lagi.")
+            AiDispatch.FAILED -> failAndRetry("Google AI Mode gagal dibuka. Coba lagi.")
         }
+    }
+
+    private enum class AiDispatch { SENT, NO_INTERNET, BROWSER_UNAVAILABLE, FAILED }
+
+    /**
+     * Pengiriman ke AI Mode (isi lama sendToAiMode, Stage 9.2/12, tidak diubah). Dipisah agar Pointer ([sendToAiMode], yang
+     * menangani kegagalan dengan failAndRetry) dan Automatic Answer (Stage 17, lewat autoPorts) memakai SATU jalur pengiriman.
+     */
+    private fun dispatchToAiMode(parsedIn: ParsedQuestion): AiDispatch {
+        if (!hasInternet()) return AiDispatch.NO_INTERNET
         var parsed = parsedIn
         var question = parsed.rawText
         if (question.length > MAX_QUESTION_CHARS) {
@@ -1055,11 +1200,7 @@ class FloatingService : Service() {
         val url = GOOGLE_AI_MODE_URL + Uri.encode(prompt)
 
         closePointerOverlay()
-        val window = browserWindow ?: createBrowser()
-        if (window == null) {
-            failAndRetry("Browser tidak dapat dibuka. Coba lagi.")
-            return
-        }
+        val window = browserWindow ?: createBrowser() ?: return AiDispatch.BROWSER_UNAVAILABLE
         try {
             activeMode = Mode.BROWSER
             bubble?.visibility = View.GONE
@@ -1072,12 +1213,70 @@ class FloatingService : Service() {
             mainHandler.removeCallbacks(aiCheckRunnable)
             mainHandler.postDelayed(aiCheckRunnable, AI_CHECK_DELAY_MS)
             aiProvider.onSent()
+            return AiDispatch.SENT
         } catch (error: RuntimeException) {
             aiProvider.cancel()
             Log.e(TAG, "Google AI Mode gagal dibuka", error)
             window.hide()
-            failAndRetry("Google AI Mode gagal dibuka. Coba lagi.")
+            return AiDispatch.FAILED
         }
+    }
+
+    // ---------------------------------------------------------------- Stage 17: Automatic Answer (jendela + lifecycle)
+
+    /** Buka jendela Automatic Answer. Tidak membuka Pointer Overlay dan tidak menyentuh mode aktif atau konfigurasi Pointer. */
+    private fun openAutoAnswer() {
+        val existing = autoWindow
+        if (existing != null) { raiseAutoWindow(); return }
+        val view = AutomaticAnswerWindow(
+            this,
+            AutomaticAnswerWindow.createParams(windowManager, resources, autoWindowX, autoWindowY),
+            windowManager,
+            AutoAnswerConfig().batchOptions,
+            usableArea = { usableBounds(windowManager, resources) },
+            onStart = { autoController.start() },
+            onStop = { autoController.stop() },
+            onLimit = { n -> autoController.setLimit(n) },
+            onClose = { closeAutoAnswer() }
+        )
+        try {
+            windowManager.addView(view, view.params)
+            autoWindow = view
+            view.render(autoController.snapshot()) // selalu mencerminkan keadaan controller yang sebenarnya
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Jendela Automatic Answer gagal dibuka", e)
+        }
+    }
+
+    /** Tutup jendela. Batch yang sedang berjalan dihentikan dulu secara aman; controller tetap hidup bersama service. */
+    private fun closeAutoAnswer() {
+        if (::autoController.isInitialized) autoController.stop()
+        removeAutoWindow()
+    }
+
+    private fun removeAutoWindow() {
+        val view = autoWindow ?: return
+        autoWindow = null
+        autoWindowX = view.params.x
+        autoWindowY = view.params.y
+        try { windowManager.removeViewImmediate(view) } catch (_: RuntimeException) { }
+    }
+
+    /** Pasang ulang di atas jendela lain (mis. browser yang baru ditampilkan). */
+    private fun raiseAutoWindow() {
+        val view = autoWindow ?: return
+        try {
+            windowManager.removeViewImmediate(view)
+            windowManager.addView(view, view.params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Jendela Automatic Answer gagal dinaikkan", e)
+            autoWindow = null
+        }
+    }
+
+    private fun releaseAutoAnswer() {
+        if (::autoController.isInitialized) autoController.release()
+        removeAutoWindow()
     }
 
     // ---------------------------------------------------------------- Stage 16: UI Interaction
@@ -1304,6 +1503,7 @@ class FloatingService : Service() {
         const val ACTION_RUN_UI_CYCLE = "com.ilham.floatingbrowser.action.RUN_UI_CYCLE"
         const val ACTION_STOP_UI_CYCLE = "com.ilham.floatingbrowser.action.STOP_UI_CYCLE"
         const val EXTRA_UI_NAVIGATE = "com.ilham.floatingbrowser.extra.UI_NAVIGATE"
+        const val ACTION_STOP_AUTO_ANSWER = "com.ilham.floatingbrowser.action.STOP_AUTO_ANSWER"
         private const val OUTSIDE_TAP_GUARD_MS = 600L
         const val ACTION_PROJECTION_DENIED = "com.ilham.floatingbrowser.action.PROJECTION_DENIED"
         const val EXTRA_PROJECTION_CODE = "projection_code"

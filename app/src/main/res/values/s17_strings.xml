@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 17: Automatic Answer (menu + jendela floating) -->
+    <string name="s17_menu_auto">AUTOMATIC ANSWER</string>
+    <string name="s17_title">AUTOMATIC ANSWER</string>
+    <string name="s17_close">Tutup Automatic Answer</string>
+    <string name="s17_start">START</string>
+    <string name="s17_stop">STOP</string>
+    <string name="s17_progress">%1$d/%2$d</string>
+    <string name="s17_limit_desc">Batas %1$d pertanyaan</string>
+
+    <string name="s17_row_ai">AI SYNC</string>
+    <string name="s17_row_detect">DETEKSI SOAL</string>
+    <string name="s17_row_match">PENCOCOKAN</string>
+    <string name="s17_row_select">PEMILIHAN</string>
+    <string name="s17_row_next">NAVIGASI NEXT</string>
+
+    <string name="s17_state_idle">Siap</string>
+    <string name="s17_state_stopping">Menghentikan…</string>
+    <string name="s17_state_completed">Selesai: batas tercapai</string>
+    <string name="s17_state_stopped">Dihentikan</string>
+    <string name="s17_state_review">Berhenti, perlu ditinjau</string>
+    <string name="s17_state_failed">Gagal</string>
+    <string name="s17_phase_starting">Memulai…</string>
+    <string name="s17_phase_extract">Membaca soal…</string>
+    <string name="s17_phase_parse">Memproses soal…</string>
+    <string name="s17_phase_ai">Menunggu jawaban AI…</string>
+    <string name="s17_phase_match">Mencocokkan jawaban…</string>
+    <string name="s17_phase_interact">Memilih dan lanjut…</string>
+    <string name="s17_phase_between">Soal berikutnya…</string>
+
+    <string name="s17_err_accessibility">Layanan Aksesibilitas belum aktif/terhubung. Aktifkan lalu coba lagi.</string>
+    <string name="s17_err_busy">Pointer Mode atau proses lain sedang berjalan. Selesaikan dulu.</string>
+    <string name="s17_err_no_internet">Tidak ada koneksi internet.</string>
+    <string name="s17_err_browser">Browser tidak dapat dibuka.</string>
+    <string name="s17_err_extraction">Teks soal tidak terbaca di layar.</string>
+    <string name="s17_err_extraction_timeout">Pembacaan soal melewati batas waktu.</string>
+    <string name="s17_err_parse_invalid">Soal/opsi tidak dapat diurai.</string>
+    <string name="s17_err_parse_review">Hasil baca soal meragukan. Batch dihentikan.</string>
+    <string name="s17_err_duplicate">Soal yang sama terbaca lagi. Batch dihentikan.</string>
+    <string name="s17_err_ai">Respons AI gagal.</string>
+    <string name="s17_err_ai_timeout">Respons AI melewati batas waktu.</string>
+    <string name="s17_err_match_ambiguous">Jawaban AI ambigu. Batch dihentikan.</string>
+    <string name="s17_err_match_none">Jawaban AI tidak cocok dengan opsi mana pun.</string>
+    <string name="s17_err_ui">Memilih jawaban/navigasi gagal.</string>
+    <string name="s17_err_ui_review">Pilihan/navigasi tidak dapat diverifikasi. Batch dihentikan.</string>
+    <string name="s17_err_ui_timeout">Interaksi layar melewati batas waktu.</string>
+    <string name="s17_err_internal">Kesalahan internal.</string>
+    <string name="s17_stop_detail">Dihentikan (%1$s).</string>
+    <string name="s17_toast_pointer_busy">Automatic Answer sedang berjalan. Hentikan dulu sebelum membuka Pointer Mode.</string>
+</resources>
