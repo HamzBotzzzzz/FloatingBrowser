@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 12: AI Response Synchronization -->
+    <string name="s12_ok">Respons AI diterima (%1$d karakter).</string>
+    <string name="s12_err_sending_timeout">Halaman AI Mode tidak muncul tepat waktu. Periksa koneksi lalu coba lagi.</string>
+    <string name="s12_err_response_timeout">AI belum memberi respons dalam batas waktu. Coba lagi.</string>
+    <string name="s12_err_empty">Halaman AI Mode terbuka tetapi tidak ada teks respons yang terbaca.</string>
+    <string name="s12_err_extraction">Teks respons tidak dapat dibaca dari browser.</string>
+    <string name="s12_err_navigation">Browser gagal membuka AI Mode (jaringan, persetujuan, atau verifikasi Google). Periksa jendela browser.</string>
+    <string name="s12_err_stale">Respons yang terbaca bukan milik pertanyaan ini dan diabaikan.</string>
+    <string name="s12_err_invalid">Respons yang terbaca tidak valid dan diabaikan.</string>
+</resources>

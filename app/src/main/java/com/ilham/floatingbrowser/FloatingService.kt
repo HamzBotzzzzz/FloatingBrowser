@@ -95,6 +95,32 @@ class FloatingService : Service() {
 
     // Stage 11: orkestrator OCR (primer) -> Accessibility (fallback). Dibuat di onCreate (butuh context service).
     private lateinit var extraction: HybridExtractionController
+    // Stage 12: sinkronisasi respons Google AI Mode (pantau, ambil, validasi). Dibuat di onCreate.
+    private lateinit var aiProvider: AiResponseProvider
+    private val aiListener = object : AiResponseProvider.Listener {
+        override fun onStatus(questionId: String, status: AiProcessStatus) {
+            Log.d(TAG, "AI [$questionId] -> $status")
+        }
+
+        override fun onResult(result: AiResponseResult) {
+            if (!isRunning) return
+            val message = if (result.isSuccess) {
+                getString(R.string.s12_ok, result.responseText.length)
+            } else {
+                getString(when (result.failure ?: AiFailure.INVALID_RESPONSE) {
+                    AiFailure.SENDING_TIMEOUT -> R.string.s12_err_sending_timeout
+                    AiFailure.RESPONSE_TIMEOUT -> R.string.s12_err_response_timeout
+                    AiFailure.EMPTY_RESPONSE -> R.string.s12_err_empty
+                    AiFailure.EXTRACTION_FAILURE -> R.string.s12_err_extraction
+                    AiFailure.NAVIGATION_FAILURE -> R.string.s12_err_navigation
+                    AiFailure.STALE_RESPONSE -> R.string.s12_err_stale
+                    AiFailure.INVALID_RESPONSE -> R.string.s12_err_invalid
+                })
+            }
+            Toast.makeText(this@FloatingService, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val extractionListener = object : HybridExtractionController.Listener {
         override fun onSuccess(text: String, source: HybridExtractionController.Source) {
             if (!isRunning || activeMode != Mode.POINTER) return
@@ -132,6 +158,15 @@ class FloatingService : Service() {
             this, mainHandler,
             { rect, session, done -> runPrimaryEngine(rect, session, done) },
             extractionListener
+        )
+        aiProvider = AiResponseProvider(
+            mainHandler,
+            { script, callback ->
+                // WebView milik service dipakai apa adanya; bila sudah dihancurkan, hasilnya null.
+                val web = webView
+                if (web == null) callback(null) else web.evaluateJavascript(script) { value -> callback(value) }
+            },
+            aiListener
         )
         createNotificationChannel()
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
@@ -229,6 +264,7 @@ class FloatingService : Service() {
         removeModeMenu()
         invalidateOcr()
         extraction.release()
+        if (::aiProvider.isInitialized) aiProvider.release()
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
         closePointerOverlay()
@@ -380,6 +416,7 @@ class FloatingService : Service() {
     /** Pointer Mode: overlay langsung tampil. Sesi MediaProjection sudah disiapkan saat aktivasi. */
     private fun openPointerMode() {
         invalidateOcr()
+        aiProvider.cancel() // pertanyaan baru menggantikan penantian respons sebelumnya
         closePointerOverlay()
         closeBrowserForModeSwitch()
         activeMode = Mode.POINTER
@@ -451,6 +488,8 @@ class FloatingService : Service() {
 
         webView = web
         browserWindow = window
+        // Stage 12: galat halaman utama diteruskan ke pemantau respons AI (hook yang sudah disediakan BrowserWindow).
+        window.onMainFrameError = { message -> aiProvider.onNavigationError(message) }
         // Restore memakai WebView yang sama (tidak lewat sini). Jalur ini hanya untuk WebView baru:
         // URL tersimpan (mis. setelah process death) atau halaman awal.
         window.loadStartPage(session.lastUrl())
@@ -859,12 +898,16 @@ class FloatingService : Service() {
         try {
             activeMode = Mode.BROWSER
             bubble?.visibility = View.GONE
+            // Stage 12: catat dokumen yang tampil SEBELUM navigasi (pembeda respons lama), lalu kirim seperti biasa.
+            aiProvider.begin(QuestionPayload.fromExtractedText(question), prompt)
             window.navigate(url)
             window.show()
             savedSelection = null
             mainHandler.removeCallbacks(aiCheckRunnable)
             mainHandler.postDelayed(aiCheckRunnable, AI_CHECK_DELAY_MS)
+            aiProvider.onSent()
         } catch (error: RuntimeException) {
+            aiProvider.cancel()
             Log.e(TAG, "Google AI Mode gagal dibuka", error)
             window.hide()
             failAndRetry("Google AI Mode gagal dibuka. Coba lagi.")
