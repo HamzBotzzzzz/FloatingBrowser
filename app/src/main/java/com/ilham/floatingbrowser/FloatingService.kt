@@ -97,6 +97,7 @@ class FloatingService : Service() {
     private lateinit var extraction: HybridExtractionController
     // Stage 12: sinkronisasi respons Google AI Mode (pantau, ambil, validasi). Dibuat di onCreate.
     private lateinit var aiProvider: AiResponseProvider
+    private val parserConfig = ParserConfig(maxChars = MAX_QUESTION_CHARS)
     private val aiListener = object : AiResponseProvider.Listener {
         override fun onStatus(questionId: String, status: AiProcessStatus) {
             Log.d(TAG, "AI [$questionId] -> $status")
@@ -125,7 +126,15 @@ class FloatingService : Service() {
         override fun onSuccess(text: String, source: HybridExtractionController.Source) {
             if (!isRunning || activeMode != Mode.POINTER) return
             Log.i(TAG, "Ekstraksi berhasil via $source (${text.length} karakter)")
-            sendToAiMode(text) // satu-satunya jalur pengiriman ke Google AI Mode (Stage 9.2)
+            // Stage 13: Ekstraksi (Stage 11) -> Question Parser -> (hanya VALID) -> AI Request (Stage 12).
+            val parsed = QuestionParser.parse(text, cfg = parserConfig)
+            Log.i(TAG, "Parser [${parsed.questionId}] ${parsed.parsingStatus} " +
+                "opsi=${parsed.options.size} masalah=${parsed.issues}")
+            if (REQUIRE_VALID_PARSE && !parsed.isValid) {
+                failAndRetry(parseFailureMessage(parsed)) // tidak ada payload palsu yang dikirim
+                return
+            }
+            sendToAiMode(parsed) // satu-satunya jalur pengiriman ke Google AI Mode (Stage 9.2)
         }
 
         override fun onFailure(reason: HybridExtractionController.Failure) {
@@ -849,6 +858,31 @@ class FloatingService : Service() {
     }
 
     /** Kegagalan: beri tahu lewat toast dan kembalikan Pointer dengan area yang sama (retry). Tidak ke MainActivity. */
+    /** Stage 13: pesan kegagalan parsing (INVALID / NEEDS_REVIEW) — tidak ada yang dikirim ke AI. */
+    private fun parseFailureMessage(p: ParsedQuestion): String {
+        val reasons = p.issues.joinToString(", ") { issue ->
+            getString(when (issue) {
+                ParseIssue.EMPTY_INPUT -> R.string.s13_i_empty_input
+                ParseIssue.EMPTY_QUESTION -> R.string.s13_i_empty_question
+                ParseIssue.NO_OPTIONS -> R.string.s13_i_no_options
+                ParseIssue.SINGLE_OPTION -> R.string.s13_i_single_option
+                ParseIssue.EMPTY_OPTION -> R.string.s13_i_empty_option
+                ParseIssue.DUPLICATE_LABELS -> R.string.s13_i_dup_labels
+                ParseIssue.DUPLICATE_OPTION_TEXT -> R.string.s13_i_dup_text
+                ParseIssue.INCOMPLETE_OPTIONS -> R.string.s13_i_incomplete
+                ParseIssue.MISSING_FIRST_OPTION -> R.string.s13_i_missing_first
+                ParseIssue.MIXED_FORMAT -> R.string.s13_i_mixed
+                ParseIssue.AMBIGUOUS_STRUCTURE -> R.string.s13_i_ambiguous
+                ParseIssue.SUSPICIOUS_TRAILING_TEXT -> R.string.s13_i_trailing
+                ParseIssue.TOO_LONG -> R.string.s13_i_too_long
+            })
+        }
+        return getString(
+            if (p.parsingStatus == ParsingStatus.INVALID) R.string.s13_err_invalid else R.string.s13_err_review,
+            reasons
+        )
+    }
+
     private fun failAndRetry(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         activeMode = Mode.POINTER
@@ -874,14 +908,17 @@ class FloatingService : Service() {
      * Chrome pada omnibox AI Mode, tetapi TIDAK didokumentasikan resmi oleh Google. Tidak ada
      * selector DOM dan tidak ada clipboard: pertanyaan ikut di URL sehingga langsung diproses.
      */
-    private fun sendToAiMode(ocrText: String) {
+    private fun sendToAiMode(parsedIn: ParsedQuestion) {
         if (!hasInternet()) {
             failAndRetry("Tidak ada koneksi internet. Sambungkan lalu tekan ✓ lagi.")
             return
         }
-        var question = ocrText
+        var parsed = parsedIn
+        var question = parsed.rawText
         if (question.length > MAX_QUESTION_CHARS) {
+            // Hanya tercapai bila REQUIRE_VALID_PARSE=false (jalur lama); ID pertanyaan tetap dipertahankan.
             question = question.take(MAX_QUESTION_CHARS)
+            parsed = QuestionParser.parse(question, parsed.sourceTimestamp, parsed.questionId, parserConfig)
             Toast.makeText(this,
                 "Teks terlalu panjang; hanya $MAX_QUESTION_CHARS karakter pertama yang dikirim.",
                 Toast.LENGTH_LONG).show()
@@ -899,7 +936,7 @@ class FloatingService : Service() {
             activeMode = Mode.BROWSER
             bubble?.visibility = View.GONE
             // Stage 12: catat dokumen yang tampil SEBELUM navigasi (pembeda respons lama), lalu kirim seperti biasa.
-            aiProvider.begin(QuestionPayload.fromExtractedText(question), prompt)
+            aiProvider.begin(QuestionPayload.fromParsed(parsed), prompt)
             window.navigate(url)
             window.show()
             savedSelection = null
@@ -1015,6 +1052,8 @@ class FloatingService : Service() {
     companion object {
         private const val GOOGLE_AI_MODE_URL = "https://www.google.com/search?udm=50&q="
         private const val MAX_QUESTION_CHARS = 1500
+        /** Stage 13: hanya hasil parsing VALID yang diteruskan ke AI. false = perilaku lama (kirim semua). */
+        private const val REQUIRE_VALID_PARSE = true
         private const val OVERLAY_SETTLE_MS = 300L
         private const val AI_CHECK_DELAY_MS = 25000L
         const val ACTION_STOP = "com.ilham.floatingbrowser.action.STOP"

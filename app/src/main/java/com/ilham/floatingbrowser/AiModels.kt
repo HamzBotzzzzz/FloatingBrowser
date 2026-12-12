@@ -30,60 +30,34 @@ enum class AiFailure {
     INVALID_RESPONSE
 }
 
-class AnswerOption(val label: String, val text: String) {
-    override fun toString() = "$label. $text"
-}
-
 /**
  * Satu pertanyaan beserta pilihan jawabannya, dikirim sebagai satu kesatuan.
  * [rawText] adalah teks hasil ekstraksi Stage 11 apa adanya dan itulah yang dikirim ke AI
- * (perilaku Stage 9.2 tidak berubah); [questionText] dan [options] adalah hasil pemisahan
- * best-effort untuk tahap berikutnya.
+ * (perilaku Stage 9.2 tidak berubah). [questionText] / [options] / [parsingStatus] berasal dari
+ * [QuestionParser] (Stage 13); [AnswerOption] kini didefinisikan di QuestionParser.kt.
+ * [id] SAMA dengan [ParsedQuestion.questionId] sehingga terhubung ke [AiResponseResult.questionId].
  */
 class QuestionPayload(
     val id: String,
     val questionText: String,
     val options: List<AnswerOption>,
     val rawText: String,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val parsingStatus: ParsingStatus
 ) {
     companion object {
-        // Penanda opsi "A." / "A)" / "(A)" yang tidak menempel pada huruf/angka sebelumnya.
-        private val MARKER = Regex("(?<![\\p{L}\\p{N}])\\(?([A-Ea-e])[.)]\\s+")
+        /** Stage 13: payload dari hasil parsing; ID pertanyaan dipertahankan. */
+        fun fromParsed(parsed: ParsedQuestion): QuestionPayload = QuestionPayload(
+            parsed.questionId, parsed.questionText, parsed.options,
+            parsed.rawText, parsed.sourceTimestamp, parsed.parsingStatus
+        )
 
+        /** Jalur kompatibilitas Stage 12: parse lalu bungkus (tanpa gerbang status). */
         fun fromExtractedText(
             raw: String,
             nowMs: Long = System.currentTimeMillis(),
             id: String = UUID.randomUUID().toString()
-        ): QuestionPayload {
-            val text = raw.trim()
-            val markers = MARKER.findAll(text).toList()
-
-            // Pilih "A" TERAKHIR yang diikuti B (lalu C, D, E berurutan): menghindari "A." di dalam soal.
-            var run: List<MatchResult> = emptyList()
-            for (i in markers.indices.reversed()) {
-                if (markers[i].groupValues[1].uppercase() != "A") continue
-                val candidate = arrayListOf(markers[i])
-                var expected = 'B'
-                for (j in i + 1 until markers.size) {
-                    if (markers[j].groupValues[1].uppercase()[0] == expected) {
-                        candidate.add(markers[j]); expected++
-                    }
-                }
-                if (candidate.size >= 2) { run = candidate; break }
-            }
-            if (run.isEmpty()) return QuestionPayload(id, text, emptyList(), text, nowMs)
-
-            val options = ArrayList<AnswerOption>(run.size)
-            for (k in run.indices) {
-                val start = run[k].range.last + 1
-                val end = if (k + 1 < run.size) run[k + 1].range.first else text.length
-                val label = run[k].groupValues[1].uppercase()
-                options.add(AnswerOption(label, AiResponseExtractor.normalize(text.substring(start, end))))
-            }
-            val question = text.substring(0, run[0].range.first).trim().ifEmpty { text }
-            return QuestionPayload(id, question, options, text, nowMs)
-        }
+        ): QuestionPayload = fromParsed(QuestionParser.parse(raw, nowMs, id))
     }
 }
 

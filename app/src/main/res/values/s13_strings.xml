@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 13: Question & Option Parser -->
+    <string name="s13_err_invalid">Soal tidak dapat dipisahkan menjadi pertanyaan dan pilihan (%1$s). Pilih ulang area soal lalu tekan ✓.</string>
+    <string name="s13_err_review">Struktur soal perlu diperiksa (%1$s). Pilih ulang area soal agar pertanyaan dan semua pilihan terbaca utuh, lalu tekan ✓.</string>
+    <string name="s13_i_empty_input">teks kosong</string>
+    <string name="s13_i_empty_question">pertanyaan kosong</string>
+    <string name="s13_i_no_options">pilihan tidak ditemukan</string>
+    <string name="s13_i_single_option">hanya satu pilihan</string>
+    <string name="s13_i_empty_option">ada pilihan kosong</string>
+    <string name="s13_i_dup_labels">label pilihan ganda</string>
+    <string name="s13_i_dup_text">isi pilihan sama</string>
+    <string name="s13_i_incomplete">pilihan tidak lengkap</string>
+    <string name="s13_i_missing_first">pilihan pertama hilang</string>
+    <string name="s13_i_mixed">format label bercampur</string>
+    <string name="s13_i_ambiguous">struktur ambigu</string>
+    <string name="s13_i_trailing">ada teks tambahan setelah pilihan terakhir</string>
+    <string name="s13_i_too_long">teks terlalu panjang</string>
+</resources>
