@@ -104,6 +104,29 @@ class FloatingService : Service() {
     private val answerStore = AnswerMatchStore()
     @Volatile private var pendingParsed: ParsedQuestion? = null
 
+    // Stage 16: satu siklus UI Interaction tervalidasi (pilih opsi -> verifikasi -> Next -> verifikasi). Dipicu manual
+    // (adb / ACTION_RUN_UI_CYCLE); tidak ada loop otomatis (Stage 17). Memakai answerStore (Stage 15) + navigationStore (Stage 14).
+    private lateinit var uiController: UiActionController
+    private val uiListener = object : UiActionController.Listener {
+        override fun onStatus(questionId: String, status: UiInteractionStatus) {
+            Log.d(TAG, "UI [$questionId] -> $status")
+        }
+
+        override fun onResult(result: UiInteractionResult) {
+            Log.i(TAG, "UI hasil ${result.status} alasan=${result.reason} klik=${result.clicksDispatched} " +
+                "pilihan=${result.selectedOptionLabel} terkonfirmasi=${result.selectionConfirmed} " +
+                "navigasi=${result.navigationType} terkonfirmasi=${result.navigationConfirmed} catatan=${result.notes}")
+            if (!isRunning) return
+            val msg = when (result.status) {
+                UiInteractionStatus.COMPLETED -> getString(R.string.s16_completed, result.selectedOptionLabel.orEmpty())
+                UiInteractionStatus.SELECTED -> getString(R.string.s16_selected, result.selectedOptionLabel.orEmpty())
+                UiInteractionStatus.NEEDS_REVIEW -> getString(R.string.s16_needs_review, result.reason?.name.orEmpty())
+                else -> getString(R.string.s16_failed, result.reason?.name.orEmpty())
+            }
+            Toast.makeText(this@FloatingService, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Stage 14: deteksi elemen navigasi (hanya membaca; tidak pernah mengklik). Berdiri sendiri dari Stage 12/13.
     private val navigationStore = NavigationStore()
     private lateinit var navigationController: NavigationDetectionController
@@ -240,6 +263,32 @@ class FloatingService : Service() {
             store = navigationStore,
             listener = navigationListener
         )
+        uiController = UiActionController(
+            main = object : NavigationMainPoster {
+                override fun post(r: Runnable) { mainHandler.post(r) }
+                override fun postDelayed(r: Runnable, delayMs: Long) { mainHandler.postDelayed(r, delayMs) }
+                override fun remove(r: Runnable) { mainHandler.removeCallbacks(r) }
+            },
+            clock = { System.currentTimeMillis() },
+            reader = UiScreenReader {
+                val svc = AccessibilityReaderService.instance
+                val enabled = AccessibilityReaderService.isEnabled(this)
+                if (!enabled) UiScreenRead.Unavailable(permissionRevoked = true)
+                else if (svc == null) UiScreenRead.Unavailable(permissionRevoked = false)
+                else svc.readUiScreen(navScreenW, navScreenH)
+            },
+            clicker = UiClicker { target ->
+                val svc = AccessibilityReaderService.instance
+                if (svc == null || !AccessibilityReaderService.isEnabled(this)) ClickOutcome.SERVICE_UNAVAILABLE
+                else svc.clickUiTarget(target, navScreenW, navScreenH)
+            },
+            sleeper = UiSleeper { ms ->
+                try { Thread.sleep(ms) } catch (e: InterruptedException) { Thread.currentThread().interrupt() }
+            },
+            navigationStore = navigationStore,
+            cfg = UiInteractionConfig(),
+            listener = uiListener
+        )
         createNotificationChannel()
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
@@ -258,6 +307,15 @@ class FloatingService : Service() {
             // Stage 14: deteksi navigasi manual (mis. adb). Hanya membaca layar; tidak mengklik apa pun.
             ACTION_DETECT_NAVIGATION -> {
                 if (isRunning && bubble != null) requestNavigationDetection(manual = true)
+                return stopIfNoBubble()
+            }
+            // Stage 16: satu siklus UI Interaction manual (mis. adb). EXTRA_UI_NAVIGATE=false -> hanya pilih opsi.
+            ACTION_RUN_UI_CYCLE -> {
+                if (isRunning && bubble != null) startUiCycle(intent?.getBooleanExtra(EXTRA_UI_NAVIGATE, true) ?: true)
+                return stopIfNoBubble()
+            }
+            ACTION_STOP_UI_CYCLE -> {
+                if (::uiController.isInitialized) uiController.cancel()
                 return stopIfNoBubble()
             }
             // Quick Access dari MainActivity: memakai fungsi mode yang sama dengan menu bubble.
@@ -342,6 +400,7 @@ class FloatingService : Service() {
         invalidateOcr()
         extraction.release()
         if (::navigationController.isInitialized) navigationController.release()
+        if (::uiController.isInitialized) uiController.release()
         if (::aiProvider.isInitialized) aiProvider.release()
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
@@ -1021,6 +1080,30 @@ class FloatingService : Service() {
         }
     }
 
+    // ---------------------------------------------------------------- Stage 16: UI Interaction
+
+    /**
+     * Mulai SATU siklus: jawaban tervalidasi (Stage 15) -> pilih opsi -> verifikasi -> (opsional) Next (Stage 14) -> verifikasi.
+     * Hanya untuk aplikasi/halaman yang diizinkan pengguna lewat izin Accessibility. Tidak pernah dipanggil otomatis.
+     */
+    private fun startUiCycle(navigate: Boolean) {
+        if (!::uiController.isInitialized) return
+        if (uiController.isBusy) {
+            Toast.makeText(this, getString(R.string.s16_busy), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pq = pendingParsed
+        val am = pq?.let { answerStore.forQuestion(it.questionId) }
+        if (pq == null || am == null) {
+            Toast.makeText(this, getString(R.string.s16_no_answer), Toast.LENGTH_LONG).show()
+            return
+        }
+        val size = realScreenSize(windowManager)
+        navScreenW = size.x
+        navScreenH = size.y
+        uiController.run(pq, am, { pendingParsed?.questionId }, navigate)
+    }
+
     // ---------------------------------------------------------------- Stage 14: deteksi navigasi
 
     /**
@@ -1218,6 +1301,9 @@ class FloatingService : Service() {
         const val ACTION_OPEN_POINTER = "com.ilham.floatingbrowser.action.OPEN_POINTER"
         const val ACTION_SHOW_BUBBLE = "com.ilham.floatingbrowser.action.SHOW_BUBBLE"
         const val ACTION_DETECT_NAVIGATION = "com.ilham.floatingbrowser.action.DETECT_NAVIGATION"
+        const val ACTION_RUN_UI_CYCLE = "com.ilham.floatingbrowser.action.RUN_UI_CYCLE"
+        const val ACTION_STOP_UI_CYCLE = "com.ilham.floatingbrowser.action.STOP_UI_CYCLE"
+        const val EXTRA_UI_NAVIGATE = "com.ilham.floatingbrowser.extra.UI_NAVIGATE"
         private const val OUTSIDE_TAP_GUARD_MS = 600L
         const val ACTION_PROJECTION_DENIED = "com.ilham.floatingbrowser.action.PROJECTION_DENIED"
         const val EXTRA_PROJECTION_CODE = "projection_code"

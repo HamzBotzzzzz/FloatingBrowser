@@ -107,3 +107,7 @@ Special thanks to Rani.
   <b>Floating Browser</b><br>
   <sub>Made by Ilham</sub>
 </p>
+
+
+## Stage 16 — UI Interaction & Verification
+Lihat `STAGE16_REPORT.md`. Satu siklus pilih opsi + verifikasi + Next + verifikasi, dipicu manual lewat intent `RUN_UI_CYCLE`. Tes JVM: `tools/stage16-tests/run_tests.sh`.

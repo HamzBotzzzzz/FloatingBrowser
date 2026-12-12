@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 16: UI Interaction (satu siklus tervalidasi; tanpa loop) -->
+    <string name="s16_completed">Opsi %1$s dipilih dan halaman berikutnya terverifikasi.</string>
+    <string name="s16_selected">Opsi %1$s dipilih dan terverifikasi.</string>
+    <string name="s16_needs_review">Interaksi dihentikan, perlu ditinjau (%1$s).</string>
+    <string name="s16_failed">Interaksi gagal (%1$s). Tidak dilanjutkan.</string>
+    <string name="s16_busy">Siklus interaksi masih berjalan.</string>
+    <string name="s16_no_answer">Belum ada jawaban tervalidasi untuk pertanyaan aktif.</string>
+</resources>

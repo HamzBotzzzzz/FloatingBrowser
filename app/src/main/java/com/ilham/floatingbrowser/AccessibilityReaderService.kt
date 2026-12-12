@@ -162,6 +162,74 @@ class AccessibilityReaderService : AccessibilityService() {
         return NavigationRead.Snapshot(NavScreenSnapshot(walker.candidates, walker.screenTexts, screenWidth, screenHeight))
     }
 
+    /**
+     * Stage 16: telusuri jendela aplikasi (aturan sama seperti [readNavigation]) dan panggil [action] untuk tiap root.
+     * Jendela milik Floating Browser dilewati. Mengembalikan jumlah root yang dibaca.
+     */
+    private fun forEachAppRoot(screen: Rect, action: (AccessibilityNodeInfo) -> Unit): Int {
+        var rootsRead = 0
+        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
+        try {
+            val candidates = windowList
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            for (window in candidates) {
+                val windowBounds = Rect()
+                window.getBoundsInScreen(windowBounds)
+                if (!Rect.intersects(windowBounds, screen)) continue
+                val root: AccessibilityNodeInfo = window.root ?: continue
+                try {
+                    if (root.packageName?.toString() == packageName) continue
+                    action(root)
+                    rootsRead++
+                } finally {
+                    recycleNode(root)
+                }
+                if (windowBounds.contains(screen)) break
+            }
+        } finally {
+            for (w in windowList) recycleWindow(w)
+        }
+        if (rootsRead == 0) {
+            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
+            if (root != null) {
+                try {
+                    if (root.packageName?.toString() != packageName) {
+                        action(root)
+                        rootsRead++
+                    }
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        }
+        return rootsRead
+    }
+
+    /**
+     * Stage 16: baca ulang layar (node interaktif berlabel + teks). HANYA MEMBACA. Dipanggil dari background thread
+     * oleh UiActionController tepat sebelum dan sesudah setiap aksi.
+     */
+    fun readUiScreen(screenWidth: Int, screenHeight: Int): UiScreenRead {
+        val walker = AccessibilityUiWalker(packageName)
+        val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
+        val roots = forEachAppRoot(screen) { walker.addRoot(it) }
+        if (roots == 0) return UiScreenRead.Unavailable(false)
+        return UiScreenRead.Snapshot(UiScreenSnapshot(walker.nodes, walker.texts, screenWidth, screenHeight, System.currentTimeMillis()))
+    }
+
+    /**
+     * Stage 16: kirim SATU ACTION_CLICK ke node yang ditemukan ULANG (label + bounds) pada pohon terbaru.
+     * Tidak memakai gestur koordinat. Dipanggil dari background thread.
+     */
+    fun clickUiTarget(target: ClickTarget, screenWidth: Int, screenHeight: Int): ClickOutcome {
+        val clicker = AccessibilityUiClicker(packageName, target)
+        val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
+        val roots = forEachAppRoot(screen) { clicker.addRoot(it) }
+        if (roots == 0) return ClickOutcome.SERVICE_UNAVAILABLE
+        return clicker.perform()
+    }
+
     @Suppress("DEPRECATION")
     private fun recycleNode(node: AccessibilityNodeInfo) {
         try { node.recycle() } catch (_: RuntimeException) { }
