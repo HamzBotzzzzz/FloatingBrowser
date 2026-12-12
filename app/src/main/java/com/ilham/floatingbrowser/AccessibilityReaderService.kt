@@ -1,0 +1,141 @@
+package com.ilham.floatingbrowser
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+
+/**
+ * Stage 11 (fallback engine): AccessibilityService yang hanya membaca pohon UI SAAT DIMINTA.
+ *
+ * Tidak ada pengumpulan terus-menerus: [onAccessibilityEvent] sengaja kosong dan tidak ada data yang
+ * disimpan atau dikirim. Pembacaan hanya terjadi lewat [readRegion], yang dipanggil
+ * HybridExtractionController setelah pengguna menekan ✓ di Pointer Mode dan mesin utama (OCR) tidak cukup.
+ *
+ * Service ini TIDAK memakai API screenshot Aksesibilitas (canTakeScreenshot tidak dideklarasikan) dan
+ * tidak mencoba menembus FLAG_SECURE; ia hanya membaca apa yang disediakan aplikasi target lewat
+ * AccessibilityNodeInfo.
+ */
+class AccessibilityReaderService : AccessibilityService() {
+
+    sealed class ReadResult {
+        /** Ada teks di dalam region. */
+        class Text(val text: String) : ReadResult()
+        /** Jendela terbaca, tetapi tidak ada teks di region (aplikasi tidak mengeksposnya). */
+        object Empty : ReadResult()
+        /** Tidak ada jendela aplikasi yang dapat dibaca. */
+        object Unavailable : ReadResult()
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Sengaja kosong: tidak ada pengumpulan pasif.
+    }
+
+    override fun onInterrupt() {
+        // Tidak ada umpan balik yang berjalan.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    /**
+     * Baca teks di [region] (koordinat layar fisik). Dipanggil dari background thread.
+     * Jendela aplikasi (TYPE_APPLICATION) dibaca dari yang paling atas; jendela milik Floating Browser
+     * dilewati. Jendela di bawah tidak dibaca bila jendela di atasnya sudah memuat seluruh region
+     * (mis. dialog), supaya teks yang tertutup tidak ikut.
+     */
+    fun readRegion(region: Rect): ReadResult {
+        val extractor = AccessibilityTextExtractor(packageName, region)
+        var rootsRead = 0
+
+        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
+        try {
+            val candidates = windowList
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            var covered = false
+            for (window in candidates) {
+                if (covered) break
+                val windowBounds = Rect()
+                window.getBoundsInScreen(windowBounds)
+                if (!Rect.intersects(windowBounds, region)) continue
+                val root: AccessibilityNodeInfo = window.root ?: continue
+                try {
+                    if (root.packageName?.toString() == packageName) continue
+                    extractor.addRoot(root)
+                    rootsRead++
+                    if (windowBounds.contains(region)) covered = true
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        } finally {
+            for (w in windowList) recycleWindow(w)
+        }
+
+        // Cadangan bila daftar jendela tidak tersedia pada perangkat ini.
+        if (rootsRead == 0) {
+            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
+            if (root != null) {
+                try {
+                    if (root.packageName?.toString() != packageName) {
+                        extractor.addRoot(root)
+                        rootsRead++
+                    }
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        }
+
+        if (rootsRead == 0) return ReadResult.Unavailable
+        val text = extractor.result()
+        return if (text.isBlank()) ReadResult.Empty else ReadResult.Text(text)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleNode(node: AccessibilityNodeInfo) {
+        try { node.recycle() } catch (_: RuntimeException) { }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleWindow(window: AccessibilityWindowInfo) {
+        try { window.recycle() } catch (_: RuntimeException) { }
+    }
+
+    companion object {
+        /** Terisi selama service terhubung ke sistem; dikosongkan saat unbind/destroy. */
+        @Volatile
+        var instance: AccessibilityReaderService? = null
+            private set
+
+        /** True bila pengguna sudah mengaktifkan service ini di Pengaturan Aksesibilitas. */
+        fun isEnabled(context: Context): Boolean {
+            val resolver = context.contentResolver
+            if (Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) return false
+            val list = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            val expected = ComponentName(context, AccessibilityReaderService::class.java)
+            return list.split(':').any { ComponentName.unflattenFromString(it) == expected }
+        }
+
+        /** Aktif di pengaturan DAN sudah terhubung, sehingga siap dipakai sekarang. */
+        fun isReady(context: Context): Boolean = isEnabled(context) && instance != null
+    }
+}

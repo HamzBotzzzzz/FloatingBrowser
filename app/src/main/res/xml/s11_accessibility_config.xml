@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Stage 11: Accessibility UI Reader (fallback Pointer Mode).
+    - canRetrieveWindowContent + flagRetrieveInteractiveWindows: hanya untuk membaca pohon UI saat diminta.
+    - Tidak ada canTakeScreenshot: layanan ini tidak memakai API screenshot Aksesibilitas.
+    - Event hanya typeWindowStateChanged (dibiarkan tanpa diproses); tidak ada pengumpulan pasif.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/s11_a11y_description"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="500" />

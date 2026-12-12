@@ -88,6 +88,23 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!--
+            Stage 11: fallback Pointer Mode. Diikat oleh sistem (wajib exported + BIND_ACCESSIBILITY_SERVICE).
+            Hanya membaca pohon UI saat diminta; tidak memakai API screenshot Aksesibilitas.
+        -->
+        <service
+            android:name=".AccessibilityReaderService"
+            android:exported="true"
+            android:label="@string/s11_a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/s11_accessibility_config" />
+        </service>
+
     </application>
 
 </manifest>

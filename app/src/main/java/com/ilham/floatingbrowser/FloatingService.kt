@@ -92,7 +92,27 @@ class FloatingService : Service() {
     private var screenGrabber: ScreenGrabber? = null
     private var pendingCaptureRect: RectF? = null
     private val ocrExecutor = Executors.newSingleThreadExecutor()
-    @Volatile private var ocrGeneration = 0
+
+    // Stage 11: orkestrator OCR (primer) -> Accessibility (fallback). Dibuat di onCreate (butuh context service).
+    private lateinit var extraction: HybridExtractionController
+    private val extractionListener = object : HybridExtractionController.Listener {
+        override fun onSuccess(text: String, source: HybridExtractionController.Source) {
+            if (!isRunning || activeMode != Mode.POINTER) return
+            Log.i(TAG, "Ekstraksi berhasil via $source (${text.length} karakter)")
+            sendToAiMode(text) // satu-satunya jalur pengiriman ke Google AI Mode (Stage 9.2)
+        }
+
+        override fun onFailure(reason: HybridExtractionController.Failure) {
+            if (!isRunning || activeMode != Mode.POINTER) return
+            val message = when (reason) {
+                HybridExtractionController.Failure.NOTHING_READABLE -> R.string.s11_err_nothing
+                HybridExtractionController.Failure.NOTHING_READABLE_A11Y_OFF -> R.string.s11_err_nothing_a11y_off
+                HybridExtractionController.Failure.A11Y_NOT_CONNECTED -> R.string.s11_err_a11y_not_connected
+                HybridExtractionController.Failure.A11Y_TIMEOUT -> R.string.s11_err_a11y_timeout
+            }
+            failAndRetry(getString(message))
+        }
+    }
 
     // File Manager. Posisi dan ukuran diingat selama service hidup; folder selalu mulai dari root.
     private var fileManager: FileManagerWindow? = null
@@ -108,6 +128,11 @@ class FloatingService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        extraction = HybridExtractionController(
+            this, mainHandler,
+            { rect, session, done -> runPrimaryEngine(rect, session, done) },
+            extractionListener
+        )
         createNotificationChannel()
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
@@ -203,6 +228,7 @@ class FloatingService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         removeModeMenu()
         invalidateOcr()
+        extraction.release()
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
         closePointerOverlay()
@@ -665,7 +691,7 @@ class FloatingService : Service() {
         }
         val rect = pendingCaptureRect
         pendingCaptureRect = null
-        if (rect != null && activeMode == Mode.POINTER) beginCapture(rect)
+        if (rect != null && activeMode == Mode.POINTER) startExtraction(rect, usePrimary = true)
     }
 
     /** Sistem menghentikan proyeksi (mis. dari status bar). Token lama tidak dipakai lagi. */
@@ -685,12 +711,23 @@ class FloatingService : Service() {
 
     // ---------------------------------------------------------------- Centang -> capture -> OCR -> AI Mode
 
-    /** Tombol centang. Memakai sesi MediaProjection yang sudah ada; izin hanya diminta ulang bila sesi mati. */
+    /**
+     * Tombol centang -> satu proses ekstraksi terpadu (Stage 11).
+     *  - Sesi MediaProjection aktif: OCR primer, lalu Aksesibilitas otomatis bila OCR tidak cukup.
+     *  - Sesi mati tetapi Layanan Aksesibilitas siap: langsung Aksesibilitas (tanpa dialog izin).
+     *  - Keduanya tidak tersedia: izin Screen Capture diminta lewat dialog resmi Android (perilaku Stage 9.2);
+     *    sesi lama yang tidak valid tidak pernah dipakai ulang diam-diam.
+     */
     private fun confirmSelection(screenRect: RectF) {
+        if (extraction.isBusy) return // satu permintaan aktif; ✓ ganda tidak membuat pengiriman kedua
         savedSelection = pointerOverlay?.selectionSnapshot()
         val grabber = screenGrabber
         if (grabber != null && grabber.isActive) {
-            beginCapture(screenRect)
+            startExtraction(screenRect, usePrimary = true)
+            return
+        }
+        if (AccessibilityReaderService.isReady(this)) {
+            startExtraction(screenRect, usePrimary = false)
             return
         }
         pendingCaptureRect = screenRect
@@ -705,62 +742,71 @@ class FloatingService : Service() {
         }
     }
 
-    private fun beginCapture(screenRect: RectF) {
-        val grabber = screenGrabber ?: return
-        // Overlay dilepas dulu agar tidak ikut tertangkap, lalu beri waktu frame baru dirender.
+    /** Satu keadaan "memuat" untuk seluruh proses (OCR dan fallback): satu toast, overlay disembunyikan. */
+    private fun startExtraction(screenRect: RectF, usePrimary: Boolean) {
+        if (extraction.isBusy) return // jangan pernah ada dua permintaan sekaligus
+        // Overlay dilepas dulu agar tidak ikut tertangkap atau terbaca.
         closePointerOverlay()
         bubble?.visibility = View.GONE
-        if (!grabber.prepareForCapture()) {
-            failAndRetry("Gagal menyiapkan pengambilan layar. Coba lagi.")
-            return
-        }
-        invalidateOcr()
-        val generation = ocrGeneration
+        mainHandler.removeCallbacks(aiCheckRunnable)
         Toast.makeText(this, "Membaca teks…", Toast.LENGTH_SHORT).show()
-        mainHandler.postDelayed({
-            if (generation != ocrGeneration || !isRunning || activeMode != Mode.POINTER) return@postDelayed
-            runCaptureOcr(grabber, screenRect, generation)
-        }, OVERLAY_SETTLE_MS)
+        extraction.start(screenRect, usePrimary)
     }
 
-    /** Ambil satu frame, crop, OCR. Semua kerja berat di luar main thread; bitmap selalu dilepas. */
-    private fun runCaptureOcr(grabber: ScreenGrabber, rect: RectF, generation: Int) {
-        ocrExecutor.execute {
-            var bitmap: Bitmap? = null
-            try {
-                val cropped = grabber.grabCrop(rect)
-                bitmap = cropped
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                recognizer.process(InputImage.fromBitmap(cropped, 0))
-                    .addOnSuccessListener { result ->
-                        val text = result.textBlocks.joinToString("\n\n") { block ->
-                            block.lines.joinToString("\n") { line -> line.text }
-                        }.trim()
-                        if (generation != ocrGeneration || !isRunning) return@addOnSuccessListener
-                        if (text.isBlank()) {
-                            failAndRetry("Tidak ada teks terbaca di area itu. Atur ulang area lalu tekan ✓.")
-                        } else {
-                            sendToAiMode(text)
+    /**
+     * Mesin primer (implementasi Stage 9.2 dipakai ulang): satu frame -> crop -> cek frame seragam ->
+     * ML Kit OCR. Capture berhasil secara teknis tetapi seragam (hitam/kosong, mis. konten terlindungi)
+     * TIDAK dianggap hasil. Kerja berat di luar main thread; bitmap selalu dilepas. Memanggil [done]
+     * tepat satu kali, kecuali bila [session] dibatalkan.
+     */
+    private fun runPrimaryEngine(
+        rect: RectF,
+        session: HybridExtractionController.Session,
+        done: (HybridExtractionController.PrimaryOutcome) -> Unit
+    ) {
+        val grabber = screenGrabber
+        if (grabber == null || !grabber.isActive || !grabber.prepareForCapture()) {
+            done(HybridExtractionController.PrimaryOutcome.Unusable("capture_unavailable"))
+            return
+        }
+        // Beri waktu frame baru dirender setelah overlay dilepas.
+        mainHandler.postDelayed({
+            if (session.cancelled) return@postDelayed
+            if (!isRunning || activeMode != Mode.POINTER) { extraction.cancel(); return@postDelayed }
+            ocrExecutor.execute {
+                var bitmap: Bitmap? = null
+                try {
+                    val cropped = grabber.grabCrop(rect)
+                    bitmap = cropped
+                    if (session.cancelled) { cropped.recycle(); return@execute }
+                    if (FrameQuality.isUniform(cropped)) {
+                        cropped.recycle()
+                        done(HybridExtractionController.PrimaryOutcome.Unusable("uniform_frame"))
+                        return@execute
+                    }
+                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    recognizer.process(InputImage.fromBitmap(cropped, 0))
+                        .addOnSuccessListener { result ->
+                            val text = result.textBlocks.joinToString("\n\n") { block ->
+                                block.lines.joinToString("\n") { line -> line.text }
+                            }.trim()
+                            done(HybridExtractionController.PrimaryOutcome.Text(text))
                         }
-                    }
-                    .addOnFailureListener { error ->
-                        Log.e(TAG, "ML Kit OCR gagal", error)
-                        if (generation != ocrGeneration || !isRunning) return@addOnFailureListener
-                        failAndRetry("OCR gagal membaca gambar. Coba lagi.")
-                    }
-                    .addOnCompleteListener {
-                        bitmap?.recycle(); bitmap = null
-                        recognizer.close()
-                    }
-            } catch (error: Exception) {
-                bitmap?.recycle()
-                Log.e(TAG, "Capture/crop gagal", error)
-                mainHandler.post {
-                    if (generation != ocrGeneration || !isRunning) return@post
-                    failAndRetry("Gagal mengambil atau memotong layar. Coba lagi.")
+                        .addOnFailureListener { error ->
+                            Log.e(TAG, "ML Kit OCR gagal", error)
+                            done(HybridExtractionController.PrimaryOutcome.Unusable("ocr_error"))
+                        }
+                        .addOnCompleteListener {
+                            bitmap?.recycle(); bitmap = null
+                            recognizer.close()
+                        }
+                } catch (error: Exception) {
+                    bitmap?.recycle()
+                    Log.e(TAG, "Capture/crop gagal", error)
+                    done(HybridExtractionController.PrimaryOutcome.Unusable("capture_error"))
                 }
             }
-        }
+        }, OVERLAY_SETTLE_MS)
     }
 
     /** Kegagalan: beri tahu lewat toast dan kembalikan Pointer dengan area yang sama (retry). Tidak ke MainActivity. */
@@ -770,8 +816,9 @@ class FloatingService : Service() {
         showPointerOverlay(savedSelection)
     }
 
+    /** Batalkan ekstraksi yang berjalan (pindah mode, batal, service berhenti) dan pemeriksaan AI Mode tertunda. */
     private fun invalidateOcr() {
-        ocrGeneration++
+        if (::extraction.isInitialized) extraction.cancel()
         mainHandler.removeCallbacks(aiCheckRunnable)
     }
 

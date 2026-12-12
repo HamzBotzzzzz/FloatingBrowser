@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 11: Hybrid Smart Extraction -->
+    <string name="s11_a11y_label">Floating Browser — Pembaca Layar</string>
+    <string name="s11_a11y_description">Cadangan untuk Pointer Mode: membaca teks dari tampilan aplikasi di area yang Anda pilih, hanya saat Anda menekan ✓ dan OCR tidak cukup. Tidak berjalan terus-menerus dan tidak merekam layar.</string>
+
+    <string name="s11_dialog_title">Aktifkan Layanan Aksesibilitas?</string>
+    <string name="s11_dialog_message">Pointer Mode membaca layar dengan OCR (Screen Capture). Jika OCR tidak bisa membaca area yang dipilih (misalnya konten yang dilindungi atau teks tidak terbaca), Floating Browser dapat membaca teks langsung dari tampilan aplikasi lewat Layanan Aksesibilitas.\n\nLayanan ini hanya membaca teks di area yang Anda pilih, hanya saat Anda menekan ✓. Tidak berjalan terus-menerus dan tidak mengirim apa pun kecuali teks yang Anda kirim ke Google AI Mode. Beberapa aplikasi tidak menyediakan teksnya, sehingga hasilnya tidak selalu ada.\n\nDi Pengaturan, buka \"Floating Browser — Pembaca Layar\" lalu aktifkan. Android akan menampilkan peringatan standar untuk semua layanan aksesibilitas. Jika tombolnya abu-abu (aplikasi di luar Play Store), buka Info Aplikasi > ⋮ > Izinkan pengaturan terbatas, lalu ulangi.</string>
+    <string name="s11_dialog_open">BUKA PENGATURAN</string>
+    <string name="s11_dialog_later">NANTI</string>
+    <string name="s11_toast_a11y_settings_failed">Pengaturan Aksesibilitas tidak dapat dibuka. Buka manual: Pengaturan > Aksesibilitas.</string>
+    <string name="s11_toast_capture_denied_a11y">Izin Screen Capture ditolak. Floating Browser tetap aktif dan membaca layar lewat Aksesibilitas (tanpa OCR).</string>
+
+    <string name="s11_err_nothing_a11y_off">Teks tidak terbaca dengan OCR. Aktifkan Layanan Aksesibilitas Floating Browser (Control Center > Permissions) agar teks bisa dibaca dari tampilan aplikasi, atau atur ulang area lalu tekan ✓.</string>
+    <string name="s11_err_nothing">Teks tidak dapat diambil dari area itu: OCR tidak menemukan teks dan aplikasi tidak menyediakan teksnya lewat Aksesibilitas. Atur ulang area lalu tekan ✓.</string>
+    <string name="s11_err_a11y_not_connected">Layanan Aksesibilitas aktif di pengaturan tetapi belum terhubung. Matikan lalu aktifkan kembali di Pengaturan Aksesibilitas, lalu coba lagi.</string>
+    <string name="s11_err_a11y_timeout">Membaca teks lewat Aksesibilitas terlalu lama. Coba lagi dengan area yang lebih kecil.</string>
+</resources>

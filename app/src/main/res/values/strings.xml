@@ -91,7 +91,7 @@
     <string name="s10_permissions">Permissions</string>
     <string name="s10_soon">SEGERA</string>
     <string name="s10_toast_soon">Fitur ini hadir di tahap berikutnya.</string>
-    <string name="s10_perm_summary">Overlay: %1$s · Penyimpanan: %2$s</string>
+    <string name="s10_perm_summary">Overlay: %1$s · Penyimpanan: %2$s · Aksesibilitas: %3$s</string>
     <string name="s10_perm_ok">aktif</string>
     <string name="s10_perm_no">belum</string>
     <string name="s10_footer">Made by Ilham · 2026</string>

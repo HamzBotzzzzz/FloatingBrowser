@@ -6,14 +6,6 @@
   <b>Made by Ilham</b>
 </p>
 
-<p align="center">
-  <a href="https://github.com/HamzBotzzzzz/FloatingBrowser/releases/tag/v1.10.5">
-    <img src="https://img.shields.io/badge/Download-v1.10.5-2ea44f?style=for-the-badge" alt="Download v1.10.5">
-  </a>
-  <br>
-  <sub>Major Update - v1.10.5 is Out Now!</sub>
-</p>
-
 Open a website without leaving the app you're currently using. The browser lives in its own floating window, so you can move it around, resize it, or tuck it away into a bubble.
 
 ## Features
@@ -26,33 +18,92 @@ Open a website without leaving the app you're currently using. The browser lives
 - Password gate when starting the app.
 - Animated splash screen with the app logo.
 - Dark interface.
-- **Bubble Studio** - Customize bubble size, color & opacity.
-- **Floating Menu** - Quick access menu inside floating window.
-- **Auto Icon Fix** - Adaptive icon & rounded icon fixed.
-- **Multi-Window Support** - Open multiple floating browsers.
-- **Tab System** - Switch between pages easily.
 
 ## Download
 
 <p>
-  <b>Latest release - Major Update</b><br>
-  <a href="https://github.com/HamzBotzzzzz/FloatingBrowser/releases/download/v1.10.5/app-debug.apk">Download Floating Browser v1.10.5 (APK)</a>
+  <b>Latest release</b><br>
+  <a href="https://github.com/HamzBotzzzzz/FloatingBrowser/releases/tag/v1.0-tahap7">Floating Browser v1.0-tahap7</a>
 </p>
-<sub>v1.10.5 · Stage 10.5 IconFix · Major Update</sub>
+<sub>v1.0-tahap7 · Password Gate + Splash Screen</sub>
 
-> **Direct APK:** https://github.com/HamzBotzzzzz/FloatingBrowser/releases/download/v1.10.5/app-debug.apk
+## How to Use
 
-## What's New in v1.10.5
+1. Open the app and enter the password.
+2. Grant the permissions the app needs.
+3. Tap **Aktifkan Floating Browser**.
+4. Tap the bubble to open the browser window.
+5. Choose **Minimize** to return to the bubble.
+6. Choose **Matikan** when you're done.
 
-- **Major Update: v1.10.5 is Out Now!**
-- Fixed app icon - now shows correctly on launcher & recent apps.
-- Bubble Studio improvements.
-- Floating Menu stability fix.
-- UI polish & performance improvements.
-- Bug fixes from Stage 10.
+> **Password session**
+> The password is required again after Floating Browser is stopped. Minimizing the browser or switching to another app does not reset the session.
 
-### Changelog
+## Permissions
 
-| Version | Update |
+| Permission | Used for |
 | --- | --- |
-| **v1.10.5** | **Major Update - IconFix, Bubble Studio, Floating Menu** |
+| Display over other apps | Showing the bubble and browser window |
+| Notifications | Running the foreground service |
+| All files access *(optional)* | Browsing shared storage in the built-in file manager |
+
+You can still use the browser without file access permission. File browsing and uploads may be limited.
+
+## Built With
+
+- **Kotlin** and XML
+- Android WebView
+- WindowManager and Foreground Service
+- Gradle Kotlin DSL
+- GitHub Actions
+
+Developed and managed using Termux.
+
+## Project Structure
+
+| Component | Description |
+| --- | --- |
+| `MainActivity` | Main screen and app controls |
+| `PasswordActivity` | Password entry |
+| `SplashActivity` | Animated splash screen |
+| `FloatingService` | Floating windows and browser service |
+| `BrowserWindow` | Mini browser interface |
+| `FileManagerWindow` | Built-in file manager |
+
+## Build
+
+APK builds are handled by **GitHub Actions**. Push changes to the repository and check the Actions tab for the build artifact.
+
+To build locally:
+
+```bash
+./gradlew assembleDebug
+```
+
+The debug APK will be generated at:
+
+```
+app/build/outputs/apk/debug/
+```
+
+<sub>Android Studio is not required if you already have a working Gradle environment.</sub>
+
+Device
+
+· Tested mainly on Android 13.
+· Android platform.
+
+Credits
+
+Ilham Hidayat · Developer
+
+Instagram: <a href="https://instagram.com/hamzz_jr">@hamzz_jr</a>
+
+Special thanks to Rani.
+
+<hr>
+
+<p align="center">
+  <b>Floating Browser</b><br>
+  <sub>Made by Ilham</sub>
+</p>

@@ -2,6 +2,8 @@ package com.ilham.floatingbrowser
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -142,6 +144,7 @@ class MainActivity : Activity() {
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
             !StorageAccess.hasAccess(this) -> onStorageClicked()
+            !AccessibilityReaderService.isEnabled(this) -> showAccessibilityDialog(onLater = null)
             else -> try {
                 startActivity(
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
@@ -155,7 +158,8 @@ class MainActivity : Activity() {
     private fun updatePermissionSummary() {
         val overlay = getString(if (Settings.canDrawOverlays(this)) R.string.s10_perm_ok else R.string.s10_perm_no)
         val storage = getString(if (StorageAccess.hasAccess(this)) R.string.s10_perm_ok else R.string.s10_perm_no)
-        permSummary.text = getString(R.string.s10_perm_summary, overlay, storage)
+        val a11y = getString(if (AccessibilityReaderService.isEnabled(this)) R.string.s10_perm_ok else R.string.s10_perm_no)
+        permSummary.text = getString(R.string.s10_perm_summary, overlay, storage, a11y)
     }
 
     /**
@@ -251,7 +255,43 @@ class MainActivity : Activity() {
             return
         }
 
-        requestScreenCapture()
+        continueActivation()
+    }
+
+    /**
+     * Stage 11: sebelum dialog Screen Capture, jelaskan Layanan Aksesibilitas (fallback OCR) bila belum aktif.
+     * Tidak memblokir aktivasi: "NANTI" melanjutkan dan tidak menanyakan lagi otomatis (tetap ada di Permissions).
+     */
+    private fun continueActivation() {
+        if (!AccessibilityReaderService.isEnabled(this) && !prefs().getBoolean(KEY_A11Y_PROMPT_DISMISSED, false)) {
+            showAccessibilityDialog(onLater = { requestScreenCapture() })
+        } else {
+            requestScreenCapture()
+        }
+    }
+
+    private fun prefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** Penjelasan jelas sebelum membuka Pengaturan Aksesibilitas (pengguna mengaktifkannya sendiri). */
+    private fun showAccessibilityDialog(onLater: (() -> Unit)?) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.s11_dialog_title)
+            .setMessage(R.string.s11_dialog_message)
+            .setCancelable(onLater == null)
+            .setPositiveButton(R.string.s11_dialog_open) { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (e: RuntimeException) {
+                    Toast.makeText(this, R.string.s11_toast_a11y_settings_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton(R.string.s11_dialog_later) { _, _ ->
+                if (onLater != null) {
+                    prefs().edit().putBoolean(KEY_A11Y_PROMPT_DISMISSED, true).apply()
+                    onLater()
+                }
+            }
+            .show()
     }
 
     /** Izin Screen Capture diminta SEKALI di awal aktivasi lewat dialog resmi Android. */
@@ -272,9 +312,15 @@ class MainActivity : Activity() {
         if (resultCode == RESULT_OK && data != null && AuthSession.isValid) {
             startFloatingService(resultCode, data)
         } else {
-            // Izin ditolak: Pointer Mode tidak boleh berjalan. Tombol Aktifkan tetap tersedia untuk mencoba lagi.
-            Toast.makeText(this, R.string.s92_toast_capture_denied, Toast.LENGTH_LONG).show()
-            updateUi()
+            if (AuthSession.isValid && AccessibilityReaderService.isEnabled(this)) {
+                // Stage 11: tanpa MediaProjection, Pointer Mode tetap bisa membaca lewat Aksesibilitas.
+                Toast.makeText(this, R.string.s11_toast_capture_denied_a11y, Toast.LENGTH_LONG).show()
+                startFloatingService(null, null)
+            } else {
+                // Izin ditolak dan tidak ada metode lain: Pointer Mode tidak berjalan. Tombol Aktifkan tetap ada.
+                Toast.makeText(this, R.string.s92_toast_capture_denied, Toast.LENGTH_LONG).show()
+                updateUi()
+            }
         }
     }
 
@@ -295,7 +341,7 @@ class MainActivity : Activity() {
             // Bubble tetap bisa jalan tanpa notifikasi; hanya aksi "Matikan" di notifikasi yang tidak terlihat.
             Toast.makeText(this, R.string.toast_no_notification, Toast.LENGTH_LONG).show()
         }
-        if (AuthSession.isValid) requestScreenCapture()
+        if (AuthSession.isValid) continueActivation()
     }
 
     /** Hanya dipanggil dari tombol: halaman pengaturan tidak pernah dibuka otomatis. */
@@ -318,16 +364,18 @@ class MainActivity : Activity() {
         storageButton.visibility = if (granted) View.GONE else View.VISIBLE
     }
 
-    private fun startFloatingService(resultCode: Int, data: Intent) {
+    private fun startFloatingService(resultCode: Int?, data: Intent?) {
         if (FloatingService.isRunning) return
         // Cegah tekan berulang selama service sedang dimulai; updateUi() mengaktifkan kembali.
         activateButton.isEnabled = false
         try {
-            startForegroundService(
-                Intent(this, FloatingService::class.java)
-                    .putExtra(FloatingService.EXTRA_PROJECTION_CODE, resultCode)
+            val intent = Intent(this, FloatingService::class.java)
+            // Tanpa data proyeksi (izin ditolak, Aksesibilitas aktif): service berjalan tanpa tipe mediaProjection.
+            if (resultCode != null && data != null) {
+                intent.putExtra(FloatingService.EXTRA_PROJECTION_CODE, resultCode)
                     .putExtra(FloatingService.EXTRA_PROJECTION_DATA, data)
-            )
+            }
+            startForegroundService(intent)
         } catch (e: RuntimeException) {
             Toast.makeText(this, R.string.s7_toast_start_failed, Toast.LENGTH_LONG).show()
             updateUi()
@@ -374,5 +422,7 @@ class MainActivity : Activity() {
         const val REQUEST_STORAGE = 1002
         const val REQUEST_PROJECTION = 1003
         const val START_CHECK_MS = 1500L
+        const val PREFS_NAME = "s11_prefs"
+        const val KEY_A11Y_PROMPT_DISMISSED = "a11y_prompt_dismissed"
     }
 }
