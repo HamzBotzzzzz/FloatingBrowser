@@ -99,6 +99,11 @@ class FloatingService : Service() {
     private lateinit var aiProvider: AiResponseProvider
     private val parserConfig = ParserConfig(maxChars = MAX_QUESTION_CHARS)
 
+    // Stage 15: pencocokan jawaban AI dengan opsi (hanya keputusan; tidak mengklik). pendingParsed = pertanyaan
+    // yang sedang menunggu respons; id-nya dicocokkan dengan id respons oleh AnswerMatcher.
+    private val answerStore = AnswerMatchStore()
+    @Volatile private var pendingParsed: ParsedQuestion? = null
+
     // Stage 14: deteksi elemen navigasi (hanya membaca; tidak pernah mengklik). Berdiri sendiri dari Stage 12/13.
     private val navigationStore = NavigationStore()
     private lateinit var navigationController: NavigationDetectionController
@@ -143,6 +148,22 @@ class FloatingService : Service() {
                 })
             }
             Toast.makeText(this@FloatingService, message, Toast.LENGTH_LONG).show()
+            // Stage 15: cocokkan respons dengan opsi hasil parsing (Stage 13) lewat questionId.
+            pendingParsed?.let { pq ->
+                val am = AnswerMatcher.match(pq, result)
+                answerStore.update(am)
+                Log.i(TAG, "Pencocokan $am")
+                if (result.isSuccess) {
+                    Toast.makeText(this@FloatingService, when (am.matchStatus) {
+                        AnswerMatchStatus.MATCHED -> getString(R.string.s15_matched, am.matchedOptionLabel.orEmpty())
+                        AnswerMatchStatus.AMBIGUOUS -> getString(R.string.s15_ambiguous)
+                        AnswerMatchStatus.NO_MATCH -> getString(R.string.s15_no_match)
+                        AnswerMatchStatus.NEEDS_REVIEW -> getString(R.string.s15_needs_review)
+                        AnswerMatchStatus.QUESTION_ID_MISMATCH -> getString(R.string.s15_mismatch)
+                        AnswerMatchStatus.INVALID_RESPONSE -> getString(R.string.s15_invalid)
+                    }, Toast.LENGTH_SHORT).show()
+                }
+            }
             // Stage 14: setelah respons AI sukses, deteksi tombol navigasi (hanya mencatat; tidak mengklik).
             if (result.isSuccess) requestNavigationDetection(manual = false)
         }
@@ -984,6 +1005,7 @@ class FloatingService : Service() {
             activeMode = Mode.BROWSER
             bubble?.visibility = View.GONE
             // Stage 12: catat dokumen yang tampil SEBELUM navigasi (pembeda respons lama), lalu kirim seperti biasa.
+            pendingParsed = parsed // Stage 15
             aiProvider.begin(QuestionPayload.fromParsed(parsed), prompt)
             window.navigate(url)
             window.show()
@@ -1000,6 +1022,12 @@ class FloatingService : Service() {
     }
 
     // ---------------------------------------------------------------- Stage 14: deteksi navigasi
+
+    /**
+     * Stage 15 -> Stage 16: keputusan pencocokan terakhir + navigasi Stage 14 yang masih segar (bila ada).
+     * Hanya data; tidak ada aksi. Null bila belum ada hasil pencocokan.
+     */
+    fun latestAnswerDecision(): AnswerDecision? = answerStore.decision(navigationStore, System.currentTimeMillis())
 
     /** Hasil deteksi terakhir untuk tahap UI Interaction berikutnya (null bila belum ada). */
     fun latestNavigation(): NavigationDetectionResult? = navigationStore.latest()

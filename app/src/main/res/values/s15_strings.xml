@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 15: Answer Matching (hanya keputusan pencocokan; tidak mengklik) -->
+    <string name="s15_matched">Jawaban AI cocok dengan opsi %1$s.</string>
+    <string name="s15_ambiguous">Jawaban AI ambigu (lebih dari satu kemungkinan); perlu ditinjau.</string>
+    <string name="s15_no_match">Jawaban AI tidak cocok dengan opsi mana pun.</string>
+    <string name="s15_needs_review">Jawaban AI belum meyakinkan; perlu ditinjau.</string>
+    <string name="s15_mismatch">Respons AI milik pertanyaan lain; tidak dicocokkan.</string>
+    <string name="s15_invalid">Respons AI tidak dapat dicocokkan.</string>
+</resources>
