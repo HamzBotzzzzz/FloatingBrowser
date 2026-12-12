@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 14: Navigation Element Detection (hanya mendeteksi, tidak mengklik) -->
+    <string name="s14_found">Tombol navigasi terdeteksi: %1$s.</string>
+    <string name="s14_not_found">Tidak ada tombol navigasi terdeteksi di layar.</string>
+    <string name="s14_ambiguous">Beberapa tombol navigasi mirip terdeteksi; perlu ditinjau.</string>
+    <string name="s14_disabled">Tombol navigasi ditemukan tetapi nonaktif.</string>
+    <string name="s14_needs_review">Tombol navigasi terdeteksi tetapi belum meyakinkan; perlu ditinjau.</string>
+    <string name="s14_unavailable">Deteksi navigasi tidak tersedia: aktifkan Layanan Aksesibilitas atau izin Screen Capture.</string>
+    <string name="s14_failed">Deteksi navigasi gagal (tampilan berubah atau waktu habis). Coba lagi.</string>
+</resources>

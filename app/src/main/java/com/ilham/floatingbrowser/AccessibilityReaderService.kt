@@ -110,6 +110,58 @@ class AccessibilityReaderService : AccessibilityService() {
         return if (text.isBlank()) ReadResult.Empty else ReadResult.Text(text)
     }
 
+    /**
+     * Stage 14: baca kandidat elemen navigasi dari seluruh layar. Dipanggil dari background thread oleh
+     * NavigationDetectionController. HANYA MEMBACA (tanpa klik). Aturan jendela sama seperti [readRegion]:
+     * jendela aplikasi dari yang paling atas, jendela Floating Browser dilewati, jendela di bawah tidak dibaca
+     * bila jendela di atasnya menutupi seluruh layar (mis. dialog layar penuh).
+     */
+    fun readNavigation(screenWidth: Int, screenHeight: Int): NavigationRead {
+        val walker = AccessibilityNavigationWalker(packageName)
+        val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
+        var rootsRead = 0
+
+        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
+        try {
+            val candidates = windowList
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            for (window in candidates) {
+                val windowBounds = Rect()
+                window.getBoundsInScreen(windowBounds)
+                if (!Rect.intersects(windowBounds, screen)) continue
+                val root: AccessibilityNodeInfo = window.root ?: continue
+                try {
+                    if (root.packageName?.toString() == packageName) continue
+                    walker.addRoot(root)
+                    rootsRead++
+                } finally {
+                    recycleNode(root)
+                }
+                if (windowBounds.contains(screen)) break
+            }
+        } finally {
+            for (w in windowList) recycleWindow(w)
+        }
+
+        if (rootsRead == 0) {
+            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
+            if (root != null) {
+                try {
+                    if (root.packageName?.toString() != packageName) {
+                        walker.addRoot(root)
+                        rootsRead++
+                    }
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        }
+
+        if (rootsRead == 0) return NavigationRead.Unavailable
+        return NavigationRead.Snapshot(NavScreenSnapshot(walker.candidates, walker.screenTexts, screenWidth, screenHeight))
+    }
+
     @Suppress("DEPRECATION")
     private fun recycleNode(node: AccessibilityNodeInfo) {
         try { node.recycle() } catch (_: RuntimeException) { }

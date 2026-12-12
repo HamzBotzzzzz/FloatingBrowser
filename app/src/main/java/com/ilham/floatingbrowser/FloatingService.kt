@@ -98,6 +98,30 @@ class FloatingService : Service() {
     // Stage 12: sinkronisasi respons Google AI Mode (pantau, ambil, validasi). Dibuat di onCreate.
     private lateinit var aiProvider: AiResponseProvider
     private val parserConfig = ParserConfig(maxChars = MAX_QUESTION_CHARS)
+
+    // Stage 14: deteksi elemen navigasi (hanya membaca; tidak pernah mengklik). Berdiri sendiri dari Stage 12/13.
+    private val navigationStore = NavigationStore()
+    private lateinit var navigationController: NavigationDetectionController
+    @Volatile private var navScreenW = 0
+    @Volatile private var navScreenH = 0
+    private var navManual = false
+    private val navigationListener = NavigationDetectionController.Listener { r ->
+        Log.i(TAG, "Navigasi ${r.detectionStatus} primer=${r.primaryNavigation?.navigationType} " +
+            "elemen=${r.detectedElements.size} berubah=${r.changedFromPrevious} catatan=${r.notes}")
+        if (navManual && isRunning) {
+            val msg = when (r.detectionStatus) {
+                NavigationDetectionStatus.FOUND -> getString(R.string.s14_found, r.primaryNavigation?.label.orEmpty())
+                NavigationDetectionStatus.NOT_FOUND -> getString(R.string.s14_not_found)
+                NavigationDetectionStatus.AMBIGUOUS -> getString(R.string.s14_ambiguous)
+                NavigationDetectionStatus.DISABLED -> getString(R.string.s14_disabled)
+                NavigationDetectionStatus.NEEDS_REVIEW -> getString(R.string.s14_needs_review)
+                NavigationDetectionStatus.UNAVAILABLE -> getString(R.string.s14_unavailable)
+                NavigationDetectionStatus.FAILED -> getString(R.string.s14_failed)
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        navManual = false
+    }
     private val aiListener = object : AiResponseProvider.Listener {
         override fun onStatus(questionId: String, status: AiProcessStatus) {
             Log.d(TAG, "AI [$questionId] -> $status")
@@ -119,6 +143,8 @@ class FloatingService : Service() {
                 })
             }
             Toast.makeText(this@FloatingService, message, Toast.LENGTH_LONG).show()
+            // Stage 14: setelah respons AI sukses, deteksi tombol navigasi (hanya mencatat; tidak mengklik).
+            if (result.isSuccess) requestNavigationDetection(manual = false)
         }
     }
 
@@ -177,6 +203,22 @@ class FloatingService : Service() {
             },
             aiListener
         )
+        navigationController = NavigationDetectionController(
+            main = object : NavigationMainPoster {
+                override fun post(r: Runnable) { mainHandler.post(r) }
+                override fun postDelayed(r: Runnable, delayMs: Long) { mainHandler.postDelayed(r, delayMs) }
+                override fun remove(r: Runnable) { mainHandler.removeCallbacks(r) }
+            },
+            clock = { System.currentTimeMillis() },
+            accessibilitySource = {
+                val svc = AccessibilityReaderService.instance
+                if (svc == null || !AccessibilityReaderService.isEnabled(this)) NavigationRead.Unavailable
+                else svc.readNavigation(navScreenW, navScreenH)
+            },
+            ocrSource = { session, done -> runNavigationOcr(session, done) },
+            store = navigationStore,
+            listener = navigationListener
+        )
         createNotificationChannel()
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
@@ -192,6 +234,11 @@ class FloatingService : Service() {
             ACTION_PROJECTION_DENIED -> { onProjectionDenied(); return stopIfNoBubble() }
             // Stage 10.4: pemulihan bubble yang disembunyikan (tombol notifikasi / MainActivity).
             ACTION_SHOW_BUBBLE -> { showHiddenBubble(); return stopIfNoBubble() }
+            // Stage 14: deteksi navigasi manual (mis. adb). Hanya membaca layar; tidak mengklik apa pun.
+            ACTION_DETECT_NAVIGATION -> {
+                if (isRunning && bubble != null) requestNavigationDetection(manual = true)
+                return stopIfNoBubble()
+            }
             // Quick Access dari MainActivity: memakai fungsi mode yang sama dengan menu bubble.
             ACTION_OPEN_BROWSER, ACTION_OPEN_POINTER -> {
                 if (isRunning && bubble != null) {
@@ -273,6 +320,7 @@ class FloatingService : Service() {
         removeModeMenu()
         invalidateOcr()
         extraction.release()
+        if (::navigationController.isInitialized) navigationController.release()
         if (::aiProvider.isInitialized) aiProvider.release()
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
@@ -951,6 +999,87 @@ class FloatingService : Service() {
         }
     }
 
+    // ---------------------------------------------------------------- Stage 14: deteksi navigasi
+
+    /** Hasil deteksi terakhir untuk tahap UI Interaction berikutnya (null bila belum ada). */
+    fun latestNavigation(): NavigationDetectionResult? = navigationStore.latest()
+
+    /**
+     * Mulai satu deteksi elemen navigasi. HANYA MEMBACA: tidak ada klik, gestur, atau perpindahan halaman.
+     * Pemicu otomatis (setelah respons AI) dilewati bila tidak ada sumber data, agar hasil yang baik
+     * tidak tertimpa status UNAVAILABLE.
+     */
+    private fun requestNavigationDetection(manual: Boolean) {
+        if (!::navigationController.isInitialized || navigationController.isBusy) return
+        if (!manual && !AccessibilityReaderService.isReady(this) && screenGrabber?.isActive != true) return
+        val size = realScreenSize(windowManager)
+        navScreenW = size.x
+        navScreenH = size.y
+        if (manual) navManual = true
+        navigationController.detect()
+    }
+
+    /**
+     * Sumber OCR untuk deteksi navigasi (mekanisme Stage 11 dipakai ulang: ScreenGrabber + ML Kit, tanpa
+     * capture baru). Hanya bila sesi capture aktif dan jendela browser tidak tampil (agar teks AI Mode tidak
+     * terbaca sebagai layar target). Garis teks yang dikenali dikirim lengkap dengan bounds-nya.
+     */
+    private fun runNavigationOcr(session: NavigationDetectionController.Session, done: (NavigationRead) -> Unit) {
+        val grabber = screenGrabber
+        val w = navScreenW
+        val h = navScreenH
+        if (grabber == null || !grabber.isActive || activeMode == Mode.BROWSER || w < 1 || h < 1 || !grabber.prepareForCapture()) {
+            done(NavigationRead.Unavailable)
+            return
+        }
+        ocrExecutor.execute {
+            if (session.cancelled) return@execute
+            var bitmap: Bitmap? = null
+            try {
+                val full = grabber.grabCrop(RectF(0f, 0f, w.toFloat(), h.toFloat()))
+                bitmap = full
+                if (session.cancelled) { full.recycle(); return@execute }
+                if (FrameQuality.isUniform(full)) {
+                    full.recycle()
+                    done(NavigationRead.Unavailable)
+                    return@execute
+                }
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                recognizer.process(InputImage.fromBitmap(full, 0))
+                    .addOnSuccessListener { result ->
+                        val candidates = ArrayList<NavCandidate>()
+                        val texts = ArrayList<String>()
+                        for (block in result.textBlocks) for (line in block.lines) {
+                            val t = line.text
+                            if (t.length <= 80) texts.add(t)
+                            if (NavigationLabels.classify(t) == null) continue
+                            val b = line.boundingBox
+                            candidates.add(NavCandidate(
+                                label = t,
+                                bounds = b?.let { NavBounds(it.left, it.top, it.right, it.bottom) },
+                                source = NavigationSource.OCR,
+                                isEnabled = true,
+                                enabledKnown = false // status enabled tidak terlihat dari piksel
+                            ))
+                        }
+                        done(NavigationRead.Snapshot(NavScreenSnapshot(candidates, texts, w, h)))
+                    }
+                    .addOnFailureListener { error ->
+                        Log.e(TAG, "OCR navigasi gagal", error)
+                        done(NavigationRead.Unavailable)
+                    }
+                    .addOnCompleteListener {
+                        bitmap?.recycle(); bitmap = null
+                        recognizer.close()
+                    }
+            } catch (error: Exception) {
+                bitmap?.recycle()
+                Log.e(TAG, "Capture navigasi gagal", error)
+                done(NavigationRead.Unavailable)
+            }
+        }
+    }
+
     /** Bukan bukti AI selesai menjawab; hanya memberi tahu bila halaman AI Mode jelas tidak terbuka. */
     private val aiCheckRunnable = Runnable {
         if (!isRunning || activeMode != Mode.BROWSER) return@Runnable
@@ -1060,6 +1189,7 @@ class FloatingService : Service() {
         const val ACTION_OPEN_BROWSER = "com.ilham.floatingbrowser.action.OPEN_BROWSER"
         const val ACTION_OPEN_POINTER = "com.ilham.floatingbrowser.action.OPEN_POINTER"
         const val ACTION_SHOW_BUBBLE = "com.ilham.floatingbrowser.action.SHOW_BUBBLE"
+        const val ACTION_DETECT_NAVIGATION = "com.ilham.floatingbrowser.action.DETECT_NAVIGATION"
         private const val OUTSIDE_TAP_GUARD_MS = 600L
         const val ACTION_PROJECTION_DENIED = "com.ilham.floatingbrowser.action.PROJECTION_DENIED"
         const val EXTRA_PROJECTION_CODE = "projection_code"
