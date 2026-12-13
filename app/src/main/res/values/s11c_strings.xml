@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 11C: Rewarded Ads + sesi akses gratis (UI final = Stage 11D) -->
+    <string name="s11c_checking_access">Memeriksa akses…</string>
+    <string name="s11c_creating_attempt">Menyiapkan iklan…</string>
+    <string name="s11c_loading_ad">Memuat iklan…</string>
+    <string name="s11c_showing_ad">Menampilkan iklan…</string>
+    <string name="s11c_verifying">VERIFYING REWARD…</string>
+    <string name="s11c_verifying_offline">VERIFYING REWARD… koneksi terputus, mencoba lagi. Anda tidak perlu menonton ulang.</string>
+    <string name="s11c_granted">Akses terverifikasi oleh server.</string>
+
+    <string name="s11c_err_no_internet">Tidak ada koneksi internet. Akses belum diberikan. Coba lagi dengan START.</string>
+    <string name="s11c_err_timeout">Koneksi ke server terlalu lama. Akses belum diberikan. Coba lagi dengan START.</string>
+    <string name="s11c_err_server">Server bermasalah. Akses belum diberikan. Coba lagi dengan START.</string>
+    <string name="s11c_err_rate_limited">Terlalu banyak percobaan. Tunggu beberapa menit lalu tekan START.</string>
+    <string name="s11c_err_unauthorized">Sesi Guest tidak valid. Tekan START untuk mencoba lagi.</string>
+    <string name="s11c_err_ad_no_fill">Belum ada iklan yang tersedia saat ini. Coba lagi sebentar lagi dengan START.</string>
+    <string name="s11c_err_ad_network">Iklan gagal dimuat karena masalah jaringan. Periksa internet lalu tekan START.</string>
+    <string name="s11c_err_ad_load_failed">Iklan gagal dimuat. Tekan START untuk mencoba lagi.</string>
+    <string name="s11c_err_ad_show_failed">Iklan gagal ditampilkan. Akses belum diberikan. Tekan START untuk mencoba lagi.</string>
+    <string name="s11c_err_ad_closed_early">Iklan ditutup sebelum selesai, jadi akses belum diberikan. Tonton sampai selesai: tekan START untuk mencoba lagi.</string>
+    <string name="s11c_err_not_foreground">Aplikasi tidak sedang tampil di layar. Kembali ke aplikasi lalu tekan START.</string>
+    <string name="s11c_err_verify_pending">Verifikasi reward belum selesai. Tekan START lagi untuk memeriksa. Anda TIDAK perlu menonton iklan ulang.</string>
+    <string name="s11c_err_verify_expired">Verifikasi reward kedaluwarsa. Tekan START untuk menonton iklan lagi.</string>
+    <string name="s11c_err_verify_failed">Reward tidak dapat diverifikasi. Akses tidak diberikan. Tekan START untuk mencoba lagi.</string>
+    <string name="s11c_err_not_granted">Server belum memberikan akses. Tekan START untuk mencoba lagi.</string>
+
+    <string name="s11c_toast_session_ended">Sesi gratis 30 menit berakhir. Tonton iklan lagi untuk melanjutkan.</string>
+    <string name="s11c_toast_not_verified">Akses belum terverifikasi. Tekan START lagi.</string>
+</resources>

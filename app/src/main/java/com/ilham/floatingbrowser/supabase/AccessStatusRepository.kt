@@ -48,12 +48,15 @@ internal class AccessStatusRepository(context: Context) {
             val canWatchAd = json.getBoolean("can_watch_ad")
             val expiresAt = if (json.isNull("expires_at")) null else json.opt("expires_at")?.toString()
             val plan = if (json.isNull("plan")) null else json.optString("plan", "").ifBlank { null }
+            // Stage 11C: sisa waktu sesi gratis dari server (opsional; server lama tidak mengirim).
+            val remaining = if (!json.has("remaining_seconds") || json.isNull("remaining_seconds")) null
+                else json.optLong("remaining_seconds", -1L).takeIf { it >= 0L }
 
             if (!authenticated || userId.isBlank() || tier.isBlank()) {
                 AccessResult.Failure(FailureKind.INVALID_TOKEN)
             } else {
                 AccessResult.Success(
-                    AccessStatus(authenticated, userId, tier, accessGranted, sessionActive, expiresAt, canWatchAd, plan)
+                    AccessStatus(authenticated, userId, tier, accessGranted, sessionActive, expiresAt, canWatchAd, plan, remaining)
                 )
             }
         } catch (e: JSONException) {

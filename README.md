@@ -107,3 +107,8 @@ Special thanks to Rani.
   <b>Floating Browser</b><br>
   <sub>Made by Ilham</sub>
 </p>
+
+## Stage 11C — Rewarded Ads
+
+Sistem Rewarded Ads (AdMob + Server-Side Verification) dan sesi akses gratis 30 menit. Lihat `supabase/README_STAGE11C.md`
+untuk deployment, secrets, konfigurasi AdMob, dan daftar pengujian (termasuk yang belum dijalankan).

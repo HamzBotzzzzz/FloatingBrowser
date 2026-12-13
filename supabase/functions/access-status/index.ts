@@ -1,5 +1,6 @@
 // access-status — Stage 11A + 11B.
 //
+// Stage 11C: menambah sesi akses gratis 30 menit (tabel access_sessions) di bawah blok Premium.
 // CATATAN: ZIP Stage 11A tidak memuat source fungsi ini, jadi file ini ditulis ulang mengikuti
 // kontrak yang di-parse APK (AccessStatusRepository.kt). Bila versi yang sudah ter-deploy punya
 // logika tambahan, gabungkan HANYA blok "STAGE 11B PREMIUM" di bawah.
@@ -46,7 +47,30 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
     // ==== END STAGE 11B PREMIUM ====
 
-    // Bukan Premium: tetap Guest tanpa akses (sesi gratis/iklan = Stage 11C).
+    // ==== STAGE 11C FREE ACCESS SESSION ====
+    // Bukan Premium: akses hanya bila ada sesi gratis aktif (waktu = jam database, bukan jam Android).
+    const { data: sess, error: sessErr } = await client.rpc("access_session_check", { p_user_id: userId });
+    if (sessErr || !sess || typeof sess.active !== "boolean") throw new Error("session_check_failed"); // fail-closed
+    if (sess.active) {
+      return json({
+        authenticated: true,
+        user_id: userId,
+        tier: "guest",
+        access_granted: true,
+        session_active: true,
+        expires_at: sess.expires_at,
+        can_watch_ad: false,
+        premium: false,
+        plan: null,
+        license_status: state.reason,
+        session_started_at: sess.started_at,
+        remaining_seconds: sess.remaining_seconds,
+        server_time: sess.server_time,
+      });
+    }
+    // ==== END STAGE 11C ====
+
+    // Tanpa sesi: Guest tanpa akses; boleh menonton Rewarded Ad.
     return json({
       authenticated: true,
       user_id: userId,
@@ -54,11 +78,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       access_granted: false,
       session_active: false,
       expires_at: null,
-      can_watch_ad: false,
+      can_watch_ad: true,
       premium: false,
       plan: null,
       license_status: state.reason, // no_license | revoked | expired | device_mismatch
-      server_time: state.server_time,
+      remaining_seconds: 0,
+      server_time: sess.server_time ?? state.server_time,
     });
   } catch (e) {
     console.error("access-status: error", e instanceof Error ? e.message : "unknown");

@@ -1,4 +1,4 @@
-# Konfigurasi minimal Supabase CLI untuk Edge Functions Stage 11B.
+# Konfigurasi minimal Supabase CLI untuk Edge Functions Stage 11B + 11C.
 # Verifikasi JWT dilakukan DI DALAM fungsi (auth.getUser) / lewat ADMIN_API_SECRET,
 # jadi gateway verify_jwt dimatikan (fungsi admin tidak memakai JWT sama sekali).
 project_id = "floating-browser"
@@ -16,4 +16,17 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.access-status]
+verify_jwt = false
+
+# Stage 11C
+# admob-ssv: dipanggil GET oleh server AdMob, TANPA JWT Supabase. Keaslian dijamin verifikasi
+# kriptografis signature ECDSA AdMob di dalam fungsi (lihat _shared/ssv.ts).
+[functions.admob-ssv]
+verify_jwt = false
+
+# JWT Guest diverifikasi di dalam fungsi (auth.getUser), sama seperti fungsi 11B lainnya.
+[functions.reward-create-attempt]
+verify_jwt = false
+
+[functions.reward-status]
 verify_jwt = false

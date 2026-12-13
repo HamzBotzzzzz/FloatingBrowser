@@ -24,4 +24,8 @@ internal object SupabaseConfig {
     // Stage 11B: Premium License
     val LICENSE_ACTIVATE_URL get() = "$PROJECT_URL/functions/v1/license-activate"
     val LICENSE_VALIDATE_URL get() = "$PROJECT_URL/functions/v1/license-validate"
+
+    // Stage 11C: Rewarded Ads
+    val REWARD_CREATE_ATTEMPT_URL get() = "$PROJECT_URL/functions/v1/reward-create-attempt"
+    val REWARD_STATUS_URL get() = "$PROJECT_URL/functions/v1/reward-status"
 }

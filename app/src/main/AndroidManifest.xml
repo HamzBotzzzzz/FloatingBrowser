@@ -28,6 +28,12 @@
         android:theme="@style/Theme.FloatingBrowser"
         android:usesCleartextTraffic="false">
 
+        <!-- Stage 11C: AdMob App ID. Nilai dari manifestPlaceholders (app/build.gradle.kts):
+             debug = ID uji Google; release = ID live hanya bila -PADMOB_APP_ID diberikan. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
+
         <!-- Stage 7: gerbang password adalah pintu masuk (launcher). -->
         <activity
             android:name=".PasswordActivity"

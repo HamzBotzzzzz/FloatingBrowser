@@ -124,6 +124,16 @@
                 android:layout_marginTop="16dp"
                 android:text="@string/s10_btn_start" />
 
+            <!-- Stage 11C: status alur Rewarded Ad / verifikasi (UI final = Stage 11D) -->
+            <TextView
+                android:id="@+id/reward_status_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:textColor="@color/s10_muted"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <Button
                 android:id="@+id/btn_stop"
                 style="@style/S10ButtonOutline"
