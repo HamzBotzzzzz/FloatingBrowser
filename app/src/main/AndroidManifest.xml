@@ -95,9 +95,6 @@
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/s11_accessibility_config.xml" />
         </service>
 
     </application>
