@@ -31,6 +31,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Debug check s11 xml
+        run: |
+          pwd
+          ls -R app/src/main/res/xml/ || echo "XML FOLDER MISSING"
+          cat app/src/main/res/xml/s11_accessibility_config.xml || echo "XML FILE MISSING"
+          grep -n "s11_accessibility" app/src/main/AndroidManifest.xml
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
 
