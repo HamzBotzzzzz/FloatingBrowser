@@ -18,7 +18,7 @@ import kotlin.math.min
 /**
  * Floating menu yang muncul di dekat bubble saat bubble diketuk (Stage 10.4).
  *
- * Lima item: Browser Mode, Pointer Mode, Automatic Answer (Stage 17), Hide Bubble, Settings. Gaya: permukaan charcoal, border
+ * Empat item: Browser Mode, Pointer Mode, Hide Bubble, Settings. Gaya: permukaan charcoal, border
  * abu-abu, bayangan keras (neo-brutalist), teks putih. Window hanya seukuran menu (bukan layar penuh);
  * sentuhan di luar menu ditangkap lewat FLAG_WATCH_OUTSIDE_TOUCH dan dilaporkan ke [onOutside].
  *
@@ -30,7 +30,6 @@ class ModeMenuWindow(
     context: Context,
     private val onBrowser: () -> Unit,
     private val onPointer: () -> Unit,
-    private val onAutomatic: () -> Unit,
     private val onHide: () -> Unit,
     private val onSettings: () -> Unit,
     private val onOutside: () -> Unit,
@@ -51,8 +50,6 @@ class ModeMenuWindow(
 
         addItem(R.drawable.ic_s10_browser, R.string.s104_menu_browser, false) { onBrowser() }
         addItem(R.drawable.ic_s10_pointer, R.string.s104_menu_pointer, true) { onPointer() }
-        // Stage 17: Automatic Answer membuka jendela floating sendiri (bukan Pointer Overlay).
-        addItem(R.drawable.ic_s17_auto, R.string.s17_menu_auto, true) { onAutomatic() }
         addItem(R.drawable.ic_s104_hide, R.string.s104_menu_hide, true) { onHide() }
         addItem(R.drawable.ic_s104_settings, R.string.s104_menu_settings, true) { onSettings() }
     }
@@ -218,7 +215,7 @@ class ModeMenuWindow(
     private fun dp(value: Int): Int = (value * density).toInt()
 
     private companion object {
-        const val MENU_WIDTH_DP = 252 // Stage 17: label "AUTOMATIC ANSWER" lebih panjang dari label lama
+        const val MENU_WIDTH_DP = 216
         const val PADDING_DP = 10
         const val SHADOW_DP = 4
         const val ITEM_HEIGHT_DP = 48

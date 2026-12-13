@@ -107,10 +107,3 @@ Special thanks to Rani.
   <b>Floating Browser</b><br>
   <sub>Made by Ilham</sub>
 </p>
-
-
-## Stage 16 — UI Interaction & Verification
-Lihat `STAGE16_REPORT.md`. Satu siklus pilih opsi + verifikasi + Next + verifikasi, dipicu manual lewat intent `RUN_UI_CYCLE`. Tes JVM: `tools/stage16-tests/run_tests.sh`.
-
-## Stage 17 — Automatic Answer UI & Orchestrator
-Lihat `STAGE17_REPORT.md` dan `CHANGELOG_STAGE17.md`. Menu bubble > AUTOMATIC ANSWER membuka jendela floating sendiri (Start/Stop, batch 5/10/15/30, progres, status tahap). Controller baru menyambung Stage 11-16; Pointer Hybrid tetap terpisah. Belum mandiri penuh (migrasi Stage 17.5).
