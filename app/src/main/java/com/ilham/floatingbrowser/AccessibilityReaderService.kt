@@ -9,7 +9,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.view.accessibility.AccessibilityServiceInfo
+import android.accessibilityservice.AccessibilityServiceInfo
 
 /**
  * Stage 11 (fallback engine): AccessibilityService yang hanya membaca pohon UI SAAT DIMINTA.
