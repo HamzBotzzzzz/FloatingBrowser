@@ -9,7 +9,6 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.accessibilityservice.AccessibilityServiceInfo
 
 /**
  * Stage 11 (fallback engine): AccessibilityService yang hanya membaca pohon UI SAAT DIMINTA.
@@ -35,15 +34,9 @@ class AccessibilityReaderService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // Stage 11: config programmatic, pengganti res/xml/s11_accessibility_config.xml
-        // yang gagal di-link AAPT di CI. Setara persis dengan XML lama.
-        val info = AccessibilityServiceInfo().apply {
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-            feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-            flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-            canRetrieveWindowContent = true
-        }
-        setServiceInfo(info)
+        // Konfigurasi (termasuk canRetrieveWindowContent) berasal dari res/xml/s11_accessibility_config.xml.
+        // canRetrieveWindowContent TIDAK bisa di-set lewat kode (properti read-only), jadi jangan buat
+        // AccessibilityServiceInfo baru di sini: itu juga akan menimpa konfigurasi XML.
         instance = this
     }
 

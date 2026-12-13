@@ -239,18 +239,15 @@ class MainActivity : Activity() {
         updateStorageUi()
         // Stage 11A: Guest sign-in + access-status (tidak mengulang bila sudah berhasil; mencoba lagi bila gagal).
         GuestAccess.ensureLoaded(this)
-    }
 
-    override fun onResume() {
-        super.onResume()
-        if (blocked || !::activateButton.isInitialized || !awaitingAccessibility) return
-
-        if (AccessibilityReaderService.isEnabled(this)) {
+        // Kembali dari pengaturan Accessibility: lanjutkan START bila sudah diaktifkan.
+        if (awaitingAccessibility) {
             awaitingAccessibility = false
-            continueActivationAfterAccessibility()
-        } else {
-            awaitingAccessibility = false
-            Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
+            if (AccessibilityReaderService.isEnabled(this)) {
+                continueActivationAfterAccessibility()
+            } else {
+                Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
