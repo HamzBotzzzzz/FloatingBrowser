@@ -30,6 +30,7 @@ object GuestAccess {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val inFlight = AtomicBoolean(false)
+    private val refreshAgain = AtomicBoolean(false)
 
     /** Mulai hanya bila belum berhasil dan tidak sedang berjalan. */
     fun ensureLoaded(context: Context) {
@@ -37,8 +38,15 @@ object GuestAccess {
         refresh(context)
     }
 
-    fun refresh(context: Context) {
-        if (!inFlight.compareAndSet(false, true)) return
+    /**
+     * [force] (Stage 11B): bila permintaan lain sedang berjalan, jadwalkan satu refresh lagi setelah
+     * selesai, supaya hasil aktivasi Premium tidak terlewat oleh respons lama.
+     */
+    fun refresh(context: Context, force: Boolean = false) {
+        if (!inFlight.compareAndSet(false, true)) {
+            if (force) refreshAgain.set(true)
+            return
+        }
         val appContext = context.applicationContext
         publish(State.Loading)
         executor.execute {
@@ -51,8 +59,13 @@ object GuestAccess {
                 is AccessResult.Success -> State.Ready(result.status)
                 is AccessResult.Failure -> State.Failed(result.kind)
             }
+            // Stage 11B: simpan salinan terenkripsi status terverifikasi (hanya untuk tampilan).
+            if (next is State.Ready) {
+                try { LicenseCache(appContext).record(next.status) } catch (e: Exception) { /* abaikan */ }
+            }
             inFlight.set(false)
             publish(next)
+            if (refreshAgain.compareAndSet(true, false)) refresh(appContext)
         }
     }
 

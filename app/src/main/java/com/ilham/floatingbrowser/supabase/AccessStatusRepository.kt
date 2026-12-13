@@ -11,16 +11,19 @@ import org.json.JSONObject
  */
 internal class AccessStatusRepository(context: Context) {
 
-    private val auth = SupabaseAuthManager(context)
+    private val appContext = context.applicationContext
+    private val auth = SupabaseAuthManager(appContext)
 
     fun fetch(): AccessResult {
         return try {
+            // Stage 11B: installation ID acak (bukan identifier hardware) untuk pemeriksaan perangkat di server.
+            val payload = JSONObject().put("installation_id", InstallationId.get(appContext))
             var session = auth.ensureSession()
-            var reply = SupabaseHttp.postJson(SupabaseConfig.ACCESS_STATUS_URL, session.accessToken, JSONObject())
+            var reply = SupabaseHttp.postJson(SupabaseConfig.ACCESS_STATUS_URL, session.accessToken, payload)
             if (reply.code == 401) {
                 // Token ditolak: refresh sekali lalu coba lagi.
                 session = auth.forceRefresh(session)
-                reply = SupabaseHttp.postJson(SupabaseConfig.ACCESS_STATUS_URL, session.accessToken, JSONObject())
+                reply = SupabaseHttp.postJson(SupabaseConfig.ACCESS_STATUS_URL, session.accessToken, payload)
             }
             when {
                 reply.code in 200..299 -> parse(reply.body)
@@ -44,12 +47,13 @@ internal class AccessStatusRepository(context: Context) {
             val sessionActive = json.getBoolean("session_active")
             val canWatchAd = json.getBoolean("can_watch_ad")
             val expiresAt = if (json.isNull("expires_at")) null else json.opt("expires_at")?.toString()
+            val plan = if (json.isNull("plan")) null else json.optString("plan", "").ifBlank { null }
 
             if (!authenticated || userId.isBlank() || tier.isBlank()) {
                 AccessResult.Failure(FailureKind.INVALID_TOKEN)
             } else {
                 AccessResult.Success(
-                    AccessStatus(authenticated, userId, tier, accessGranted, sessionActive, expiresAt, canWatchAd)
+                    AccessStatus(authenticated, userId, tier, accessGranted, sessionActive, expiresAt, canWatchAd, plan)
                 )
             }
         } catch (e: JSONException) {

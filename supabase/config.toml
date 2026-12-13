@@ -1,0 +1,19 @@
+# Konfigurasi minimal Supabase CLI untuk Edge Functions Stage 11B.
+# Verifikasi JWT dilakukan DI DALAM fungsi (auth.getUser) / lewat ADMIN_API_SECRET,
+# jadi gateway verify_jwt dimatikan (fungsi admin tidak memakai JWT sama sekali).
+project_id = "floating-browser"
+
+[functions.admin-generate-license]
+verify_jwt = false
+
+[functions.admin-manage-license]
+verify_jwt = false
+
+[functions.license-activate]
+verify_jwt = false
+
+[functions.license-validate]
+verify_jwt = false
+
+[functions.access-status]
+verify_jwt = false

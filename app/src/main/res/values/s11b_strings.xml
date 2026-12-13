@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stage 11B: Premium License -->
+    <string name="s11b_premium_title">Premium Key</string>
+    <string name="s11b_premium_hint">Masukkan key Premium untuk mengaktifkan akses.</string>
+    <string name="s11b_key_hint">FBP-XXXX-XXXX-XXXX-XXXX-XXXX</string>
+    <string name="s11b_activate">AKTIFKAN PREMIUM</string>
+    <string name="s11b_activating">MEMVERIFIKASI…</string>
+
+    <string name="s11b_ok">Premium aktif: paket %1$s · %2$s.</string>
+    <string name="s11b_until">berlaku sampai %1$s</string>
+    <string name="s11b_no_expiry">tanpa batas waktu</string>
+    <string name="s11b_plan_30_days">30 hari</string>
+    <string name="s11b_plan_90_days">90 hari</string>
+    <string name="s11b_plan_365_days">365 hari</string>
+    <string name="s11b_plan_lifetime">Seumur hidup</string>
+
+    <string name="s11b_err_empty">Masukkan Premium Key terlebih dahulu.</string>
+    <string name="s11b_err_format">Format key tidak valid. Periksa kembali penulisannya.</string>
+    <string name="s11b_err_invalid">Key tidak ditemukan.</string>
+    <string name="s11b_err_revoked">Key ini sudah dicabut.</string>
+    <string name="s11b_err_expired">Key ini sudah kedaluwarsa.</string>
+    <string name="s11b_err_device_limit">Batas perangkat untuk key ini sudah tercapai. Hubungi admin untuk mereset perangkat.</string>
+    <string name="s11b_err_already_premium">Akun ini sudah memiliki Premium aktif.</string>
+    <string name="s11b_err_rate_limited">Terlalu banyak percobaan. Coba lagi beberapa menit lagi.</string>
+    <string name="s11b_err_unauthorized">Sesi tidak valid. Coba lagi.</string>
+    <string name="s11b_err_no_internet">Tidak ada koneksi internet. Aktivasi belum dilakukan.</string>
+    <string name="s11b_err_timeout">Koneksi ke server terlalu lama. Aktivasi belum dilakukan.</string>
+    <string name="s11b_err_server">Server bermasalah. Aktivasi belum dilakukan.</string>
+    <string name="s11b_err_response">Respons server tidak sesuai. Aktivasi belum dilakukan.</string>
+
+    <string name="s11b_status_premium">Premium: paket %1$s · %2$s</string>
+    <string name="s11b_cached_premium">Terakhir terverifikasi Premium (paket %1$s). Belum diverifikasi ulang; akses tidak diberikan sebelum server mengonfirmasi.</string>
+</resources>

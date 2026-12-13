@@ -2,6 +2,7 @@ package com.ilham.floatingbrowser
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -13,13 +14,19 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.ilham.floatingbrowser.supabase.FailureKind
 import com.ilham.floatingbrowser.supabase.GuestAccess
+import com.ilham.floatingbrowser.supabase.LicenseActivation
+import com.ilham.floatingbrowser.supabase.LicenseCache
+import com.ilham.floatingbrowser.supabase.LicenseFailure
 
 class MainActivity : Activity() {
 
@@ -36,6 +43,9 @@ class MainActivity : Activity() {
     private lateinit var tilePointer: View
     private lateinit var permSummary: TextView
     private lateinit var guestStatusText: TextView
+    private lateinit var premiumInput: EditText
+    private lateinit var premiumButton: Button
+    private lateinit var premiumMessage: TextView
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -70,6 +80,9 @@ class MainActivity : Activity() {
         tilePointer = findViewById(R.id.tile_pointer)
         permSummary = findViewById(R.id.perm_summary)
         guestStatusText = findViewById(R.id.guest_status_text)
+        premiumInput = findViewById(R.id.premium_key_input)
+        premiumButton = findViewById(R.id.btn_premium_activate)
+        premiumMessage = findViewById(R.id.premium_message_text)
 
         showLogoIfAvailable()
         constrainContentWidth()
@@ -86,6 +99,17 @@ class MainActivity : Activity() {
             }
         }
         storageButton.setOnClickListener { onStorageClicked() }
+
+        // Stage 11B: aktivasi Premium Key (validasi sepenuhnya di server).
+        premiumButton.setOnClickListener { onPremiumActivateClicked() }
+        premiumInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                onPremiumActivateClicked()
+                true
+            } else {
+                false
+            }
+        }
 
         // Quick Access memakai fungsi mode yang sudah ada di FloatingService.
         tileBrowser.setOnClickListener { sendModeAction(FloatingService.ACTION_OPEN_BROWSER) }
@@ -181,6 +205,9 @@ class MainActivity : Activity() {
         // Stage 11A: status Guest.
         GuestAccess.listener = ::renderGuestStatus
         renderGuestStatus(GuestAccess.state)
+        // Stage 11B: status aktivasi Premium.
+        LicenseActivation.listener = ::renderLicenseState
+        renderLicenseState(LicenseActivation.state)
     }
 
     override fun onResume() {
@@ -216,6 +243,8 @@ class MainActivity : Activity() {
         if (!blocked) {
             FloatingService.stateListener = null
             GuestAccess.listener = null
+            LicenseActivation.listener = null
+            LicenseActivation.clearMessage()
         }
         super.onStop()
     }
@@ -327,7 +356,7 @@ class MainActivity : Activity() {
     /** Stage 11A: hanya menampilkan hasil verifikasi server; gagal = tidak ada akses. */
     private fun renderGuestStatus(state: GuestAccess.State) {
         if (blocked) return
-        guestStatusText.text = when (state) {
+        val base = when (state) {
             is GuestAccess.State.Idle -> ""
             is GuestAccess.State.Loading -> getString(R.string.s11_guest_loading)
             is GuestAccess.State.Ready -> getString(
@@ -347,6 +376,91 @@ class MainActivity : Activity() {
                 }
             )
         }
+        guestStatusText.text = base + premiumExtraLine(state)
+    }
+
+    /** Stage 11B: baris tambahan dari data server; salinan lokal hanya informasi, bukan izin akses. */
+    private fun premiumExtraLine(state: GuestAccess.State): String {
+        return when (state) {
+            is GuestAccess.State.Ready ->
+                if (state.status.tier == "premium" && state.status.accessGranted) {
+                    "\n" + getString(
+                        R.string.s11b_status_premium,
+                        planLabel(state.status.plan),
+                        expiryLabel(state.status.expiresAt)
+                    )
+                } else ""
+            is GuestAccess.State.Failed -> {
+                val cached = try { LicenseCache(this).load() } catch (e: Exception) { null }
+                if (cached != null) "\n" + getString(R.string.s11b_cached_premium, planLabel(cached.plan)) else ""
+            }
+            else -> ""
+        }
+    }
+
+    private fun planLabel(plan: String?): String = when (plan) {
+        "30_days" -> getString(R.string.s11b_plan_30_days)
+        "90_days" -> getString(R.string.s11b_plan_90_days)
+        "365_days" -> getString(R.string.s11b_plan_365_days)
+        "lifetime" -> getString(R.string.s11b_plan_lifetime)
+        null, "" -> "-"
+        else -> plan.orEmpty()
+    }
+
+    private fun expiryLabel(expiresAt: String?): String =
+        if (expiresAt.isNullOrBlank()) getString(R.string.s11b_no_expiry)
+        else getString(R.string.s11b_until, expiresAt.take(10))
+
+    private fun onPremiumActivateClicked() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(premiumInput.windowToken, 0)
+        LicenseActivation.activate(this, premiumInput.text.toString())
+    }
+
+    private fun renderLicenseState(state: LicenseActivation.State) {
+        if (blocked) return
+        val loading = state is LicenseActivation.State.Loading
+        premiumButton.isEnabled = !loading
+        premiumInput.isEnabled = !loading
+        premiumButton.setText(if (loading) R.string.s11b_activating else R.string.s11b_activate)
+
+        val muted = getColor(R.color.s10_muted)
+        val normal = getColor(R.color.s10_text)
+        val error = getColor(R.color.s7_error)
+        when (state) {
+            is LicenseActivation.State.Idle -> premiumMessage.visibility = View.GONE
+            is LicenseActivation.State.Loading -> showPremiumMessage(getString(R.string.s11b_activating), muted)
+            is LicenseActivation.State.Success -> {
+                premiumInput.setText("")
+                showPremiumMessage(
+                    getString(R.string.s11b_ok, planLabel(state.plan), expiryLabel(state.expiresAt)),
+                    normal
+                )
+            }
+            is LicenseActivation.State.Failed -> showPremiumMessage(getString(failureText(state.reason)), error)
+        }
+    }
+
+    private fun showPremiumMessage(text: String, color: Int) {
+        premiumMessage.text = text
+        premiumMessage.setTextColor(color)
+        premiumMessage.visibility = View.VISIBLE
+    }
+
+    private fun failureText(reason: LicenseFailure): Int = when (reason) {
+        LicenseFailure.EMPTY_KEY -> R.string.s11b_err_empty
+        LicenseFailure.INVALID_FORMAT -> R.string.s11b_err_format
+        LicenseFailure.INVALID_KEY -> R.string.s11b_err_invalid
+        LicenseFailure.KEY_REVOKED -> R.string.s11b_err_revoked
+        LicenseFailure.KEY_EXPIRED -> R.string.s11b_err_expired
+        LicenseFailure.DEVICE_LIMIT -> R.string.s11b_err_device_limit
+        LicenseFailure.ALREADY_PREMIUM -> R.string.s11b_err_already_premium
+        LicenseFailure.RATE_LIMITED -> R.string.s11b_err_rate_limited
+        LicenseFailure.UNAUTHORIZED -> R.string.s11b_err_unauthorized
+        LicenseFailure.NO_INTERNET -> R.string.s11b_err_no_internet
+        LicenseFailure.TIMEOUT -> R.string.s11b_err_timeout
+        LicenseFailure.SERVER_ERROR -> R.string.s11b_err_server
+        LicenseFailure.INVALID_RESPONSE -> R.string.s11b_err_response
     }
 
     private fun updateStorageUi() {

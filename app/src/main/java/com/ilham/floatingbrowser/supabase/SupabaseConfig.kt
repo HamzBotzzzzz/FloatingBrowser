@@ -20,4 +20,8 @@ internal object SupabaseConfig {
     val AUTH_SIGNUP_URL get() = "$PROJECT_URL/auth/v1/signup"
     val AUTH_REFRESH_URL get() = "$PROJECT_URL/auth/v1/token?grant_type=refresh_token"
     val ACCESS_STATUS_URL get() = "$PROJECT_URL/functions/v1/$EDGE_FUNCTION_NAME"
+
+    // Stage 11B: Premium License
+    val LICENSE_ACTIVATE_URL get() = "$PROJECT_URL/functions/v1/license-activate"
+    val LICENSE_VALIDATE_URL get() = "$PROJECT_URL/functions/v1/license-validate"
 }

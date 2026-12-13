@@ -8,7 +8,9 @@ data class AccessStatus(
     val accessGranted: Boolean,
     val sessionActive: Boolean,
     val expiresAt: String?,
-    val canWatchAd: Boolean
+    val canWatchAd: Boolean,
+    /** Stage 11B: paket Premium dari server (null bila bukan Premium). */
+    val plan: String? = null
 )
 
 /** Jenis kegagalan. Pada SEMUA kegagalan, akses TIDAK diberikan. */
