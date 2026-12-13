@@ -228,6 +228,7 @@ object AutoAnswerResponseParser {
                     V.CONFLICT, V.MISMATCH -> return res(AutoAnswerParseStatus.AMBIGUOUS, *notes.toTypedArray())
                 }
             }
+            Unit
         }
 
         // 2. Seluruh respons hanyalah satu kunci polos ("B", "(b)").
