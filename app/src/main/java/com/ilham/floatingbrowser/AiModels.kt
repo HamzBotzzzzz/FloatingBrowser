@@ -115,6 +115,13 @@ class AiResponseConfig(
     /** Polling berturut-turut halaman selesai + tidak sibuk + tanpa respons -> EMPTY_RESPONSE. */
     val emptyStablePolls: Int = 10,
     val minResponseChars: Int = 12,
+    /**
+     * Stage 17.7: respons yang lebih pendek dari ini TIDAK diperiksa sebagai "gema pertanyaan" (termuat dalam prompt).
+     * 0 = selalu diperiksa (perilaku Stage 12). Automatic Answer menaikkannya karena jawabannya salinan teks opsi.
+     */
+    val echoMinChars: Int = 0,
+    /** Stage 17.7: pemeriksaan "jawaban identik dengan soal sebelumnya" hanya untuk respons sepanjang ini atau lebih. 0 = selalu. */
+    val staleDuplicateMinChars: Int = 0,
     /** Kegagalan baca berturut-turut sebelum EXTRACTION_FAILURE. */
     val maxExtractionErrors: Int = 5,
     val rootSelectors: List<String> = listOf("main", "[role=\"main\"]"),

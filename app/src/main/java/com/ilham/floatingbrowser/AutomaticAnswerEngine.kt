@@ -164,7 +164,14 @@ class AutomaticAnswerEngine(
         // Stage 12: baseline dicatat SEBELUM navigasi, pemantauan dimulai SETELAH navigasi.
         override fun sendToAi(parsed: ParsedQuestion): AutoSendOutcome {
             if (!host.hasInternet()) return AutoSendOutcome.NO_INTERNET
-            val prompt = AiModePrompt.build(parsed.rawText).prompt
+            // Stage 17.7: prompt khusus Automatic Answer (instruksi default + soal + SELURUH opsi, satu permintaan).
+            // Prompt Pointer ([AiModePrompt]) tidak dipakai di sini.
+            val built = AutoAnswerPrompt.build(parsed)
+            if (!built.isOk) {
+                host.log("Auto: prompt gagal dibentuk (${built.status})")
+                return AutoSendOutcome.PROMPT_FAILED
+            }
+            val prompt = built.prompt
             pendingParsed = parsed
             aiSync.begin(QuestionPayload.fromParsed(parsed), prompt)
             val outcome = try {
@@ -180,7 +187,14 @@ class AutomaticAnswerEngine(
 
         // Stage 15
         override fun match(parsed: ParsedQuestion, ai: AiResponseResult): AnswerMatchResult {
-            val am = AnswerMatcher.match(parsed, ai)
+            // Stage 17.7: respons hanya sah untuk soal+opsi yang prompt-nya dikirim; selebihnya basi.
+            // Respons diparse dulu (AutoAnswerResponseParser); hanya jawaban terverifikasi yang diteruskan ke AnswerMatcher.
+            val sent = pendingParsed
+            val am = if (sent == null || sent.questionId != parsed.questionId || sent.fingerprint != parsed.fingerprint) {
+                AutoAnswerResponseParser.stale(parsed, ai, clock())
+            } else {
+                AutoAnswerResponseParser.resolve(parsed, ai, nowMs = clock())
+            }
             answerStore.update(am)
             host.log("Auto: pencocokan $am")
             return am

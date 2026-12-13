@@ -27,7 +27,7 @@ enum class AutoStopReason(val isProblem: Boolean) {
     NOT_READY_ACCESSIBILITY(true), BUSY_OTHER_FEATURE(true), NO_INTERNET(true), BROWSER_UNAVAILABLE(true),
     EXTRACTION_FAILED(true), EXTRACTION_TIMEOUT(true),
     PARSE_INVALID(true), PARSE_NEEDS_REVIEW(true), DUPLICATE_QUESTION(true),
-    AI_FAILED(true), AI_TIMEOUT(true),
+    AI_FAILED(true), AI_TIMEOUT(true), PROMPT_FAILED(true),
     MATCH_AMBIGUOUS(true), MATCH_NONE(true),
     UI_FAILED(true), UI_NEEDS_REVIEW(true), UI_TIMEOUT(true),
     INTERNAL_ERROR(true)
@@ -43,7 +43,8 @@ enum class AutoExtractFailure {
     A11Y_TIMEOUT
 }
 
-enum class AutoSendOutcome { SENT, NO_INTERNET, BROWSER_UNAVAILABLE, FAILED }
+/** Stage 17.7: [PROMPT_FAILED] = prompt Automatic Answer tidak dapat dibentuk (soal kosong / opsi tidak tersedia); tidak ada yang dikirim. */
+enum class AutoSendOutcome { SENT, NO_INTERNET, BROWSER_UNAVAILABLE, FAILED, PROMPT_FAILED }
 
 class AutoAnswerConfig(
     val batchOptions: List<Int> = listOf(5, 10, 15, 30),

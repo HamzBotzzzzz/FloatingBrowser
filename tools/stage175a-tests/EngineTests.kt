@@ -145,7 +145,8 @@ fun main() {
         val order = e.host.calls.filter { it.startsWith("ai.") || it == "host.openAiMode" }
         check("urutan Stage 12: begin -> openAiMode -> onSent", order == listOf("ai.begin", "host.openAiMode", "ai.onSent"), { "$order" })
         check("payload memuat soal + opsi hasil parser", e.ai.lastPayload?.options?.size == 4 && e.ai.lastPayload?.rawText == parsed.rawText)
-        check("prompt ke AI Mode = format Stage 9.2 + teks soal", e.host.openedPrompt == AiModePrompt.PREFIX + parsed.rawText && e.ai.lastPrompt == e.host.openedPrompt)
+        // Stage 17.7: Automatic Answer memakai prompt kontraknya sendiri (bukan prompt Pointer Stage 9.2).
+        check("prompt ke AI Mode = prompt Automatic Answer Stage 17.7", e.host.openedPrompt == AutoAnswerPrompt.build(parsed).prompt && e.ai.lastPrompt == e.host.openedPrompt)
         check("AI sync engine aktif", e.ai.isActive)
     }
 

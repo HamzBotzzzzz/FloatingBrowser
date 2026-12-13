@@ -73,9 +73,10 @@ class AiResponseValidator(private val cfg: AiResponseConfig) {
 
         val promptNorm = AiResponseExtractor.normalize(p.prompt)
         // Hanya potongan pertanyaan yang terbaca ulang: bukan jawaban.
-        if (promptNorm.contains(answerNorm)) return Verdict.Invalid(AiFailure.INVALID_RESPONSE)
+        if (answerNorm.length >= cfg.echoMinChars && promptNorm.contains(answerNorm)) return Verdict.Invalid(AiFailure.INVALID_RESPONSE)
 
         if (previousAccepted != null &&
+            answerNorm.length >= cfg.staleDuplicateMinChars &&
             previousAccepted.first != promptNorm &&
             previousAccepted.second == answerNorm.hashCode()
         ) return Verdict.Invalid(AiFailure.STALE_RESPONSE)

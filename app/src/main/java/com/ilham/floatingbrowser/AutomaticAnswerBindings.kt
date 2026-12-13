@@ -10,12 +10,14 @@ import android.os.Handler
 class AiResponseSyncAdapter(
     handler: Handler,
     evaluate: (script: String, callback: (String?) -> Unit) -> Unit,
-    listener: AiSyncListener
+    listener: AiSyncListener,
+    /** Stage 17.7: konfigurasi khusus jawaban singkat Automatic Answer (Pointer tidak memakai Stage 12). */
+    config: AiResponseConfig = AutoAnswerPrompt.RESPONSE_CONFIG
 ) : AiSyncPort {
     private val provider = AiResponseProvider(handler, evaluate, object : AiResponseProvider.Listener {
         override fun onStatus(questionId: String, status: AiProcessStatus) = listener.onStatus(questionId, status)
         override fun onResult(result: AiResponseResult) = listener.onResult(result)
-    })
+    }, config)
 
     override val isActive: Boolean get() = provider.isActive
     override fun begin(payload: QuestionPayload, prompt: String) = provider.begin(payload, prompt)

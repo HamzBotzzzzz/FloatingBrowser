@@ -41,6 +41,7 @@
     <string name="s17_err_ai">Respons AI gagal.</string>
     <string name="s17_err_ai_timeout">Respons AI melewati batas waktu.</string>
     <string name="s17_err_match_ambiguous">Jawaban AI ambigu. Batch dihentikan.</string>
+    <string name="s17_err_prompt">Prompt jawaban tidak dapat dibentuk (soal atau opsi tidak lengkap).</string>
     <string name="s17_err_match_none">Jawaban AI tidak cocok dengan opsi mana pun.</string>
     <string name="s17_err_ui">Memilih jawaban/navigasi gagal.</string>
     <string name="s17_err_ui_review">Pilihan/navigasi tidak dapat diverifikasi. Batch dihentikan.</string>

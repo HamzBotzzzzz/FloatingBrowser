@@ -195,7 +195,7 @@ class AutomaticAnswerController(
                 AnswerMatchStatus.AMBIGUOUS, AnswerMatchStatus.NEEDS_REVIEW -> AutoStopReason.MATCH_AMBIGUOUS
                 else -> AutoStopReason.MATCH_NONE
             }
-            finish(AutoRunState.NEEDS_REVIEW, why, match.matchStatus.name)
+            finish(AutoRunState.NEEDS_REVIEW, why, match.matchStatus.name + (match.notes.firstOrNull { it.startsWith("parser:") }?.let { ":" + it.removePrefix("parser:") } ?: ""))
             return
         }
         matching = AutoStep.DONE
@@ -324,6 +324,10 @@ class AutomaticAnswerController(
             AutoSendOutcome.FAILED -> {
                 aiSync = AutoStep.FAILED
                 finish(AutoRunState.FAILED, AutoStopReason.AI_FAILED, "send_failed")
+            }
+            AutoSendOutcome.PROMPT_FAILED -> {
+                aiSync = AutoStep.FAILED
+                finish(AutoRunState.FAILED, AutoStopReason.PROMPT_FAILED, "prompt_failed")
             }
         }
     }

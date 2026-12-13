@@ -295,6 +295,7 @@ class AutomaticAnswerWindow(
         AutoStopReason.DUPLICATE_QUESTION -> R.string.s17_err_duplicate
         AutoStopReason.AI_FAILED -> R.string.s17_err_ai
         AutoStopReason.AI_TIMEOUT -> R.string.s17_err_ai_timeout
+        AutoStopReason.PROMPT_FAILED -> R.string.s17_err_prompt
         AutoStopReason.MATCH_AMBIGUOUS -> R.string.s17_err_match_ambiguous
         AutoStopReason.MATCH_NONE -> R.string.s17_err_match_none
         AutoStopReason.UI_FAILED -> R.string.s17_err_ui
