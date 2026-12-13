@@ -294,6 +294,15 @@
             android:textColor="@color/s10_muted"
             android:textSize="12sp" />
 
+        <!-- Stage 11A: status akses Guest dari Supabase -->
+        <TextView
+            android:id="@+id/guest_status_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/s10_muted"
+            android:textSize="12sp" />
+
         <Button
             android:id="@+id/btn_storage"
             style="@style/S10ButtonOutline"

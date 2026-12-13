@@ -18,6 +18,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.ilham.floatingbrowser.supabase.FailureKind
+import com.ilham.floatingbrowser.supabase.GuestAccess
 
 class MainActivity : Activity() {
 
@@ -33,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var tileBrowser: View
     private lateinit var tilePointer: View
     private lateinit var permSummary: TextView
+    private lateinit var guestStatusText: TextView
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -66,6 +69,7 @@ class MainActivity : Activity() {
         tileBrowser = findViewById(R.id.tile_browser)
         tilePointer = findViewById(R.id.tile_pointer)
         permSummary = findViewById(R.id.perm_summary)
+        guestStatusText = findViewById(R.id.guest_status_text)
 
         showLogoIfAvailable()
         constrainContentWidth()
@@ -174,6 +178,9 @@ class MainActivity : Activity() {
         super.onStart()
         if (blocked) return
         FloatingService.stateListener = ::updateUi
+        // Stage 11A: status Guest.
+        GuestAccess.listener = ::renderGuestStatus
+        renderGuestStatus(GuestAccess.state)
     }
 
     override fun onResume() {
@@ -201,10 +208,15 @@ class MainActivity : Activity() {
         updateUi()
         // Status izin diperiksa ulang setiap kembali dari pengaturan.
         updateStorageUi()
+        // Stage 11A: Guest sign-in + access-status (tidak mengulang bila sudah berhasil; mencoba lagi bila gagal).
+        GuestAccess.ensureLoaded(this)
     }
 
     override fun onStop() {
-        if (!blocked) FloatingService.stateListener = null
+        if (!blocked) {
+            FloatingService.stateListener = null
+            GuestAccess.listener = null
+        }
         super.onStop()
     }
 
@@ -308,6 +320,31 @@ class MainActivity : Activity() {
             requestPermissions(
                 arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
                 REQUEST_STORAGE
+            )
+        }
+    }
+
+    /** Stage 11A: hanya menampilkan hasil verifikasi server; gagal = tidak ada akses. */
+    private fun renderGuestStatus(state: GuestAccess.State) {
+        if (blocked) return
+        guestStatusText.text = when (state) {
+            is GuestAccess.State.Idle -> ""
+            is GuestAccess.State.Loading -> getString(R.string.s11_guest_loading)
+            is GuestAccess.State.Ready -> getString(
+                R.string.s11_guest_ready,
+                state.status.tier,
+                getString(if (state.status.accessGranted) R.string.s11_access_on else R.string.s11_access_off),
+                getString(if (state.status.sessionActive) R.string.s11_access_on else R.string.s11_access_off)
+            )
+            is GuestAccess.State.Failed -> getString(
+                when (state.kind) {
+                    FailureKind.NO_INTERNET -> R.string.s11_guest_err_no_internet
+                    FailureKind.TIMEOUT -> R.string.s11_guest_err_timeout
+                    FailureKind.SIGN_IN_FAILED -> R.string.s11_guest_err_signin
+                    FailureKind.INVALID_TOKEN -> R.string.s11_guest_err_token
+                    FailureKind.SERVER_ERROR -> R.string.s11_guest_err_server
+                    FailureKind.INVALID_RESPONSE -> R.string.s11_guest_err_response
+                }
             )
         }
     }
