@@ -130,5 +130,12 @@ class AiResponseConfig(
     /** Panjang ekor pertanyaan yang dicari di halaman untuk memisahkan gema pertanyaan dari jawaban. */
     val anchorChars: Int = 60,
     /** Baris yang cocok penuh dengan salah satu pola ini dibuang dari respons (mis. teks UI). */
-    val ignoreLinePatterns: List<Regex> = emptyList()
+    val ignoreLinePatterns: List<Regex> = emptyList(),
+    /**
+     * Stage 17.7.1: bila halaman tidak memuat ekor prompt (bubble prompt terpotong), perilaku Stage 12 membuang SETIAP baris
+     * yang termuat dalam prompt. Jawaban Automatic Answer ("D. crowded") identik dengan satu baris opsi pada prompt, sehingga
+     * ikut terbuang. Default true = perilaku Stage 12 (Pointer). Automatic Answer menyetel false; gema prompt dibuang oleh
+     * [AutoAnswerResponseParser] yang mengenali blok gema dan mempertahankan jawaban tunggal.
+     */
+    val dropPromptEchoLines: Boolean = true
 )

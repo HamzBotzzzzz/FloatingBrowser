@@ -1,7 +1,7 @@
 package com.ilham.floatingbrowser
 
 /**
- * Stage 17.7: kontrak prompt KHUSUS Automatic Answer (Kotlin murni).
+ * Stage 17.7 / 17.7.1: kontrak prompt KHUSUS Automatic Answer (Kotlin murni).
  *
  * Dipisahkan dari [AiModePrompt] (prompt Pointer Stage 9.2/11). Pointer tidak memakai file ini; Automatic Answer tidak
  * memakai [AiModePrompt]. Tidak ada satu prompt global yang dipakai kedua mode.
@@ -22,10 +22,40 @@ package com.ilham.floatingbrowser
  * tombol UI / navigasi sudah dipisahkan oleh tahap itu dan tidak pernah masuk ke sini.
  */
 object AutoAnswerPrompt {
-    /** Instruksi default Stage 17.7. JANGAN diubah (diuji persis terhadap teks spesifikasi). */
+    /**
+     * Instruksi default STRICT (Stage 17.7.1): satu jawaban akhir "[Kunci]. [Isi jawaban]", tanpa penjelasan, referensi, link,
+     * atau pertanyaan lanjutan; CANNOT_DETERMINE / AMBIGUOUS bila tidak pasti. JANGAN diubah (diuji persis terhadap spesifikasi).
+     */
     const val INSTRUCTION: String =
-        "Jawab soal berikut. Langsung berikan jawaban akhirnya saja tanpa penjelasan, tanpa langkah-langkah, " +
-            "tanpa basa-basi. Format jawaban: \"[Kunci]. [Isi jawaban]\" — contoh: \"B. 2\""
+        "Jawab soal berikut. Langsung berikan satu jawaban akhirnya saja tanpa penjelasan, tanpa langkah-langkah, tanpa basa-basi, tanpa referensi, tanpa link, dan tanpa pertanyaan lanjutan.\n" +
+            "\n" +
+            "WAJIB mengikuti format satu baris:\n" +
+            "[Kunci]. [Isi jawaban]\n" +
+            "\n" +
+            "Contoh:\n" +
+            "B. 2\n" +
+            "\n" +
+            "ATURAN KETAT:\n" +
+            "- Hanya berikan satu jawaban akhir.\n" +
+            "- Jangan menulis kalimat pembuka.\n" +
+            "- Jangan memberikan penjelasan.\n" +
+            "- Jangan memberikan langkah penyelesaian.\n" +
+            "- Jangan menyertakan sumber atau referensi.\n" +
+            "- Jangan menyertakan link.\n" +
+            "- Jangan menawarkan pembahasan lanjutan.\n" +
+            "- Jangan menanyakan apakah pengguna ingin membahas soal berikutnya.\n" +
+            "- Jangan menambahkan kalimat penutup.\n" +
+            "- Jangan mengulang soal.\n" +
+            "- Jangan memberikan alternatif jawaban.\n" +
+            "- Jangan menggunakan Markdown atau format dekoratif.\n" +
+            "\n" +
+            "Jika jawaban tidak dapat dipastikan, berikan:\n" +
+            "CANNOT_DETERMINE\n" +
+            "\n" +
+            "Jika terdapat lebih dari satu kemungkinan jawaban yang sama-sama masuk akal, berikan:\n" +
+            "AMBIGUOUS\n" +
+            "\n" +
+            "Jangan menebak hanya untuk menghasilkan jawaban."
 
     const val QUESTION_HEADER = "Soal:"
     const val OPTIONS_HEADER = "Opsi:"
@@ -78,6 +108,8 @@ object AutoAnswerPrompt {
     val RESPONSE_CONFIG = AiResponseConfig(
         minResponseChars = 1,
         echoMinChars = 120,
-        staleDuplicateMinChars = 60
+        staleDuplicateMinChars = 60,
+        // Stage 17.7.1: jawaban "D. crowded" identik dengan satu baris opsi di prompt; jangan dibuang sebagai gema (lihat AiResponseConfig).
+        dropPromptEchoLines = false
     )
 }

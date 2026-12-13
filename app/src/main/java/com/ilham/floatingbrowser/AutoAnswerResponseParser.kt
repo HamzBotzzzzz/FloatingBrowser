@@ -1,7 +1,7 @@
 package com.ilham.floatingbrowser
 
 /**
- * Stage 17.7: parser respons AI khusus Automatic Answer (Kotlin murni).
+ * Stage 17.7 / 17.7.1: parser respons AI khusus Automatic Answer (Kotlin murni).
  *
  * Posisi dalam alur:
  *   Prompt Builder ([AutoAnswerPrompt]) -> AI Provider (Stage 12) -> **parser ini** -> Answer Matching (Stage 15)
@@ -95,6 +95,17 @@ object AutoAnswerResponseParser {
     )
     private val PHRASE_CUT = Regex("(?i)\\s+(?:karena|because|since|sebab|dimana|di mana|yaitu|which)\\b|\\s[\u2014\u2013]\\s|\\s*\\(|[.;!?](?:\\s|$)")
 
+    /**
+     * Stage 17.7.1: kalimat percakapan lanjutan yang kadang ditambahkan AI ("Apakah Anda ingin melanjutkan ke soal nomor 6 ...?",
+     * "Silakan kirim soal selanjutnya"). Bukan jawaban dan bukan kandidat jawaban; dibuang sebelum penguraian.
+     */
+    private val OPTION_LINE = Regex("^[\\s\"'\u201c(\\[]*[A-Za-z0-9]{1,2}\\s*[.)\\]:]\\s")
+    private val FOLLOWUP = Regex(
+        "(?i)^[\\s\"'\u201c(\\[]*(?:apakah|apa\\s+anda|mau\\s+saya|ingin\\s+saya|perlu\\s+saya|silakan|silahkan|semoga|" +
+            "jika\\s+(?:anda|ada|kamu)|kalau\\s+(?:anda|ada|kamu)|ada\\s+(?:soal|yang\\s+(?:lain|ingin))|do\\s+you|would\\s+you|" +
+            "want\\s+me|let\\s+me\\s+know|if\\s+you|feel\\s+free|please\\s+(?:send|let|share)|hope\\s+this|need\\s+(?:any\\s+)?(?:more|further))\\b"
+    )
+
     // ------------------------------------------------------------------ konteks soal aktif
 
     private class Ctx(val parsed: ParsedQuestion) {
@@ -182,18 +193,75 @@ object AutoAnswerResponseParser {
         return out
     }
 
+    // ------------------------------------------------------------------ gema prompt dan kalimat lanjutan (17.7.1)
+
+    /**
+     * Buang gema prompt dari baris respons. Halaman AI Mode dapat memuat ulang prompt (bubble pengguna) sebelum jawaban.
+     * Aturan (jawaban "D. crowded" identik dengan baris opsi pada prompt, jadi pencocokan per baris saja TIDAK aman):
+     *  - baris terpotong berelipsis ("Langsung berikan jawab...") yang termuat dalam prompt dibuang;
+     *  - potongan panjang (>= 40 karakter) yang termuat dalam prompt tetapi bukan satu baris prompt (paragraf bubble) dibuang;
+     *  - baris yang sama dengan baris prompt dibuang HANYA bila berada dalam rangkaian >= 2 baris prompt berurutan (blok gema),
+     *    dan tiap baris prompt hanya dapat "dikonsumsi" sebanyak kemunculannya pada prompt. Satu baris tunggal yang kebetulan
+     *    sama dengan baris opsi (jawaban sebenarnya) dipertahankan, begitu pula salinan kedua yang mengikuti blok gema.
+     */
+    internal fun stripPromptEcho(lines: List<String>, prompt: String): List<String> {
+        if (lines.isEmpty() || prompt.isBlank()) return lines
+        val promptNorm = AnswerText.normalize(prompt)
+        val counts = HashMap<String, Int>()
+        for (pl in prompt.lines()) { val n = AnswerText.normalize(pl); if (n.isNotEmpty()) counts.merge(n, 1, Int::plus) }
+        val norm = lines.map { AnswerText.normalize(it) }
+        val drop = BooleanArray(lines.size)
+        val inPrompt = BooleanArray(lines.size) { norm[it].isNotEmpty() && counts.containsKey(norm[it]) }
+        for (i in lines.indices) {
+            val n = norm[i]
+            if (n.isEmpty() || inPrompt[i]) continue
+            val truncated = lines[i].endsWith("\u2026") || lines[i].endsWith("...")
+            if (truncated && n.length >= 8 && promptNorm.contains(n)) drop[i] = true
+            else if (n.length >= 40 && promptNorm.contains(n)) drop[i] = true
+        }
+        var i = 0
+        while (i < lines.size) {
+            if (!inPrompt[i]) { i++; continue }
+            var j = i
+            while (j < lines.size && inPrompt[j]) j++
+            // Blok gema = >= 2 baris prompt berurutan DAN memuat minimal satu baris non-opsi (instruksi, "Soal:", teks soal,
+            // "Opsi:"). Daftar baris opsi saja ("A. ..", "B. ..") adalah jawaban AI yang menyebut beberapa opsi (ambigu), bukan gema.
+            val hasStructure = (i until j).any { !OPTION_LINE.containsMatchIn(lines[it]) }
+            if (j - i >= 2 && hasStructure) {
+                for (k in i until j) {
+                    val left = counts[norm[k]] ?: 0
+                    if (left > 0) { drop[k] = true; counts[norm[k]] = left - 1 }
+                }
+            }
+            i = j
+        }
+        return lines.filterIndexed { idx, _ -> !drop[idx] }
+    }
+
+    /** Kalimat percakapan lanjutan (bukan jawaban). Baris berkunci valid ("B. Apa itu?") tidak pernah dianggap lanjutan. */
+    private fun isFollowUp(c: Ctx, line: String): Boolean {
+        val m = KEYLINE.find(line)
+        if (m != null && c.indexOfKey(m.groupValues[1]) != null) return false
+        if (STATUS_TOKEN.matches(line)) return false
+        return FOLLOWUP.containsMatchIn(line) || line.trimEnd(' ', '"', '\u201d', '\'', ')').endsWith("?")
+    }
+
     // ------------------------------------------------------------------ penguraian
 
     private class Hit(val idx: Int, val line: String, val method: AutoAnswerParseMethod)
 
     fun parse(parsed: ParsedQuestion, response: String?): AutoAnswerParse {
-        val lines = cleanLines(response)
+        val cleanedAll = cleanLines(response)
+        val c = Ctx(parsed)
+        // 17.7.1: gema prompt dan kalimat lanjutan bukan bagian jawaban; keduanya dibuang sebelum penguraian.
+        val noEcho = stripPromptEcho(cleanedAll, AutoAnswerPrompt.build(parsed).prompt)
+        val lines = noEcho.filterNot { isFollowUp(c, it) }
         val cleaned = lines.joinToString("\n")
         fun res(status: AutoAnswerParseStatus, vararg notes: String) =
             AutoAnswerParse(status, AutoAnswerParseMethod.NONE, null, null, null, notes.toList(), cleaned)
 
-        if (lines.isEmpty()) return res(AutoAnswerParseStatus.EMPTY, "empty_response")
-        val c = Ctx(parsed)
+        if (cleanedAll.isEmpty()) return res(AutoAnswerParseStatus.EMPTY, "empty_response")
+        if (lines.isEmpty()) return res(AutoAnswerParseStatus.EMPTY, if (noEcho.isEmpty()) "only_prompt_echo" else "only_followup_text")
         if (c.options.size < AutoAnswerPrompt.MIN_OPTIONS) return res(AutoAnswerParseStatus.NO_MATCH, "options_unavailable")
         if (c.keys.distinct().size != c.keys.size) return res(AutoAnswerParseStatus.AMBIGUOUS, "duplicate_option_labels")
 
@@ -215,8 +283,11 @@ object AutoAnswerResponseParser {
         var primary: Hit? = null
 
         // 1. Format kontrak pada baris pertama: "[Kunci]. [Isi]".
-        KEYLINE.find(first)?.let { m ->
-            val tok = m.groupValues[1]; val content = m.groupValues[2].trim()
+        // (Stage 17.7.1) Ditulis sebagai pernyataan if biasa, bukan lambda ?.let: if/else bersarang sebagai ekspresi terakhir
+        // lambda memicu galat kompilasi Kotlin 1.9 "'if' must have both main and 'else' branches".
+        val keyMatch = KEYLINE.find(first)
+        if (keyMatch != null) {
+            val tok = keyMatch.groupValues[1]; val content = keyMatch.groupValues[2].trim()
             val idx = c.indexOfKey(tok)
             if (idx == null) {
                 if (c.looksLikeKey(tok)) return res(AutoAnswerParseStatus.UNKNOWN_LABEL, "unknown_label:$tok")
@@ -228,7 +299,6 @@ object AutoAnswerResponseParser {
                     V.CONFLICT, V.MISMATCH -> return res(AutoAnswerParseStatus.AMBIGUOUS, *notes.toTypedArray())
                 }
             }
-            Unit
         }
 
         // 2. Seluruh respons hanyalah satu kunci polos ("B", "(b)").
@@ -268,6 +338,7 @@ object AutoAnswerResponseParser {
         }
 
         // 4. Baris berkunci lain yang isinya cocok dengan opsinya dan tidak ditandai salah (verdict "A. ... salah" diabaikan).
+        val extra = ArrayList<Hit>()
         for ((li, line) in lines.withIndex()) {
             if (li == 0 && primary != null) continue
             val m = KEYLINE.find(line) ?: continue
@@ -277,8 +348,11 @@ object AutoAnswerResponseParser {
             val scratch = ArrayList<String>()
             if (verify(c, idx, content, scratch) != V.OK) continue
             if (negated(c, idx, content)) { notes.add("negated_line:${c.keys[idx]}"); continue }
-            hits.add(Hit(idx, line, AutoAnswerParseMethod.KEY_LINE))
+            extra.add(Hit(idx, line, AutoAnswerParseMethod.KEY_LINE))
         }
+        // 17.7.1: baris berkunci lain yang cocok dengan opsi LAIN selalu dihitung sebagai jawaban tandingan (AMBIGUOUS). Respons yang
+        // menyebut beberapa opsi tidak pernah dipilih secara paksa. Gema prompt asli sudah dibuang lebih awal oleh [stripPromptEcho].
+        hits.addAll(extra)
 
         val distinct = hits.map { it.idx }.distinct()
         if (distinct.size > 1) return res(AutoAnswerParseStatus.AMBIGUOUS, "multiple_answers:${distinct.joinToString(",") { c.keys[it] }}")
@@ -429,7 +503,10 @@ object AutoAnswerResponseParser {
         if (!ai.isSuccess) return failResult(parsed, AnswerMatchStatus.INVALID_RESPONSE, original, nowMs, listOf("ai_status:${ai.status}", "ai_failure:${ai.failure}"))
 
         val p = parse(parsed, original)
-        if (!p.isAnswer) return failResult(parsed, statusOf(p.status), original, nowMs, listOf("parser:${p.status}") + p.notes)
+        if (!p.isAnswer) {
+            val code = AutoAnswerDiagnostics.codeOf(p)
+            return failResult(parsed, statusOf(p.status), original, nowMs, listOf("parser:${code?.name ?: p.status}") + p.notes)
+        }
 
         val canonical = AiResponseResult(ai.questionId, p.matcherText!!, AiProcessStatus.SUCCESS, null, ai.receivedAtMs)
         val m = AnswerMatcher.match(parsed, canonical, cfg, nowMs)

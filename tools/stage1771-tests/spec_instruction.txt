@@ -1,0 +1,29 @@
+Jawab soal berikut. Langsung berikan satu jawaban akhirnya saja tanpa penjelasan, tanpa langkah-langkah, tanpa basa-basi, tanpa referensi, tanpa link, dan tanpa pertanyaan lanjutan.
+
+WAJIB mengikuti format satu baris:
+[Kunci]. [Isi jawaban]
+
+Contoh:
+B. 2
+
+ATURAN KETAT:
+- Hanya berikan satu jawaban akhir.
+- Jangan menulis kalimat pembuka.
+- Jangan memberikan penjelasan.
+- Jangan memberikan langkah penyelesaian.
+- Jangan menyertakan sumber atau referensi.
+- Jangan menyertakan link.
+- Jangan menawarkan pembahasan lanjutan.
+- Jangan menanyakan apakah pengguna ingin membahas soal berikutnya.
+- Jangan menambahkan kalimat penutup.
+- Jangan mengulang soal.
+- Jangan memberikan alternatif jawaban.
+- Jangan menggunakan Markdown atau format dekoratif.
+
+Jika jawaban tidak dapat dipastikan, berikan:
+CANNOT_DETERMINE
+
+Jika terdapat lebih dari satu kemungkinan jawaban yang sama-sama masuk akal, berikan:
+AMBIGUOUS
+
+Jangan menebak hanya untuk menghasilkan jawaban.

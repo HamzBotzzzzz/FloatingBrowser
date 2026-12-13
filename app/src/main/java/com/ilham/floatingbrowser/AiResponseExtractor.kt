@@ -188,7 +188,7 @@ object AiResponseExtractor {
         } else {
             rawText.lines().filter { line ->
                 val n = normalize(line)
-                !(n.length >= 8 && promptNorm.contains(n))
+                !(cfg.dropPromptEchoLines && n.length >= 8 && promptNorm.contains(n))
             }
         }
 

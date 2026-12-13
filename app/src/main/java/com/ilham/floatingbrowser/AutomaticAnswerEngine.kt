@@ -159,7 +159,9 @@ class AutomaticAnswerEngine(
         override fun cancelExtraction() = host.cancelExtraction()
 
         // Stage 13
-        override fun parse(text: String): ParsedQuestion = QuestionParser.parse(text, cfg = parserConfig)
+        // Stage 17.7.1: hanya struktur opsi yang jelas rusak (label tidak berurutan terbaca sebagai opsi) yang ditata ulang;
+        // QuestionParser dan jalur Pointer tidak diubah.
+        override fun parse(text: String): ParsedQuestion = AutoAnswerOptionRepair.repair(QuestionParser.parse(text, cfg = parserConfig))
 
         // Stage 12: baseline dicatat SEBELUM navigasi, pemantauan dimulai SETELAH navigasi.
         override fun sendToAi(parsed: ParsedQuestion): AutoSendOutcome {
@@ -197,6 +199,10 @@ class AutomaticAnswerEngine(
             }
             answerStore.update(am)
             host.log("Auto: pencocokan $am")
+            // Stage 17.7.1: diagnosis ringkas hanya saat pencocokan gagal (log saja; tidak masuk UI utama).
+            if (am.matchStatus != AnswerMatchStatus.MATCHED) {
+                host.log(AutoAnswerDiagnostics.report(parsed, ai.responseText, AutoAnswerResponseParser.parse(parsed, ai.responseText), am))
+            }
             return am
         }
 
