@@ -11,4 +11,5 @@
     <string name="s11_guest_err_token">Akun Guest: sesi tidak valid. Akses belum diverifikasi.</string>
     <string name="s11_guest_err_server">Akun Guest: server bermasalah. Akses belum diverifikasi.</string>
     <string name="s11_guest_err_response">Akun Guest: respons server tidak sesuai. Akses belum diverifikasi.</string>
+    <string name="s11_a11y_description">Floating Browser Accessibility Service - membaca konten layar untuk mode fallback</string>
 </resources>
