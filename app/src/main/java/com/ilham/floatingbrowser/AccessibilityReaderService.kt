@@ -41,8 +41,6 @@ class AccessibilityReaderService : AccessibilityService() {
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-            notificationTimeout = 500
-            canRetrieveWindowContent = true
         }
         setServiceInfo(info)
         instance = this
