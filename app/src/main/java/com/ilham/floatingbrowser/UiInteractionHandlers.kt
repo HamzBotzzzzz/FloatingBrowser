@@ -36,20 +36,33 @@ sealed class OptionLocation {
 
 object OptionLocator {
 
-    /** Node tiap opsi yang ditemukan pada layar (opsi yang tidak ditemukan / ambigu tidak ikut). */
-    fun locateAll(question: ParsedQuestion, snap: UiScreenSnapshot): Map<String, UiNode> {
+    /**
+     * Stage 17.6: kontrol (node yang diklik) tiap opsi pada layar, hasil [OptionControlAssociator] (node opsi langsung,
+     * kontrol sebaris, atau rail tombol berlabel). Opsi yang tidak ditemukan / ambigu tidak ikut.
+     */
+    fun locateAll(question: ParsedQuestion, snap: UiScreenSnapshot): Map<String, UiNode> =
+        locateAll(question, OptionControlAssociator.associate(question, snap))
+
+    fun locateAll(question: ParsedQuestion, assoc: OptionAssociation): Map<String, UiNode> {
         val out = LinkedHashMap<String, UiNode>()
-        for (o in question.options) (locate(o, snap) as? OptionLocation.Found)?.let { out[o.optionId] = it.node }
+        for (o in question.options) (assoc.locationOf(o.optionId) as? OptionLocation.Found)?.let { out[o.optionId] = it.node }
         return out
     }
 
     /** True bila setidaknya [fraction] dari opsi soal masih ditemukan di [snap]. */
-    fun enoughPresent(question: ParsedQuestion, snap: UiScreenSnapshot, fraction: Double): Boolean {
+    fun enoughPresent(question: ParsedQuestion, snap: UiScreenSnapshot, fraction: Double): Boolean =
+        enoughPresent(question, OptionControlAssociator.associate(question, snap), fraction)
+
+    fun enoughPresent(question: ParsedQuestion, assoc: OptionAssociation, fraction: Double): Boolean {
         val n = question.options.size
         if (n == 0) return false
-        val found = question.options.count { locate(it, snap) !is OptionLocation.NotFound }
+        val found = question.options.count { assoc.locationOf(it.optionId) !is OptionLocation.NotFound }
         return found >= Math.ceil(n * fraction).toInt()
     }
+
+    /** Stage 17.6: lokasi kontrol satu opsi menurut asosiasi soal aktif. Pengganti pencarian berdasarkan huruf saja. */
+    fun locate(question: ParsedQuestion, option: AnswerOption, snap: UiScreenSnapshot): OptionLocation =
+        OptionControlAssociator.associate(question, snap).locationOf(option.optionId)
 
     /** Teks node cocok dengan opsi: sama persis (ternormalisasi) dengan teks opsi, atau "label teks". Tidak longgar. */
     private fun matches(nodeNorm: String, optNorm: String, labelNorm: String): Boolean {
@@ -66,7 +79,10 @@ object OptionLocator {
         return smaller > 0 && inter.toDouble() >= 0.9 * smaller.toDouble()
     }
 
-    fun locate(option: AnswerOption, snap: UiScreenSnapshot): OptionLocation {
+    /** Pencarian lama (Stage 16/17.5B): node interaktif yang teksnya sama dengan opsi. Tetap ada sebagai tahap pertama asosiasi. */
+    fun locate(option: AnswerOption, snap: UiScreenSnapshot): OptionLocation = locateDirect(option, snap)
+
+    fun locateDirect(option: AnswerOption, snap: UiScreenSnapshot): OptionLocation {
         val optNorm = UiText.norm(option.optionText)
         val labelNorm = UiText.norm(option.optionLabel)
         val hits = snap.nodes.filter { matches(UiText.norm(it.text), optNorm, labelNorm) }
@@ -99,7 +115,7 @@ sealed class Gate {
 }
 
 sealed class Located {
-    class Ok(val node: UiNode) : Located()
+    class Ok(val node: UiNode, val signature: String = "", val method: AssociationMethod? = null) : Located()
     class Stop(val status: UiInteractionStatus, val reason: UiReason) : Located()
 }
 
@@ -141,19 +157,26 @@ class AnswerSelectionHandler(private val cfg: UiInteractionConfig) {
             null -> return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.QUESTION_NOT_ON_SCREEN)
             true -> Unit
         }
+        // Stage 17.6: kontrol yang diklik berasal dari ASOSIASI opsi -> kontrol (bukan pencarian huruf jawaban semata).
+        val assoc = OptionControlAssociator.associate(question, snap)
+        if (!assoc.isValidFor(question)) return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.ASSOCIATION_CHANGED)
         // Stage 17.5B: sebagian besar opsi soal harus masih ada di layar; bila tidak, opsi sudah berganti.
-        if (!OptionLocator.enoughPresent(question, snap, cfg.minOptionsPresentFraction)) {
+        if (!OptionLocator.enoughPresent(question, assoc, cfg.minOptionsPresentFraction)) {
             return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.OPTIONS_CHANGED)
         }
-        val node = when (val loc = OptionLocator.locate(option, snap)) {
+        val node = when (val loc = assoc.locationOf(option.optionId)) {
             is OptionLocation.NotFound -> return Located.Stop(UiInteractionStatus.FAILED, UiReason.OPTION_NOT_FOUND)
-            is OptionLocation.Ambiguous -> return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.OPTION_AMBIGUOUS)
+            is OptionLocation.Ambiguous -> {
+                val b = assoc.bindingOf(option.optionId)
+                val direct = b == null || b.note == "direct_ambiguous"
+                return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, if (direct) UiReason.OPTION_AMBIGUOUS else UiReason.ASSOCIATION_UNCERTAIN)
+            }
             is OptionLocation.Found -> loc.node
         }
         if (!node.isVisible) return Located.Stop(UiInteractionStatus.FAILED, UiReason.TARGET_INVISIBLE)
         if (!node.isEnabled) return Located.Stop(UiInteractionStatus.FAILED, UiReason.TARGET_DISABLED)
         if (!boundsOk(node.bounds, snap)) return Located.Stop(UiInteractionStatus.FAILED, UiReason.BOUNDS_INVALID)
-        return Located.Ok(node)
+        return Located.Ok(node, assoc.signature, assoc.bindingOf(option.optionId)?.method)
     }
 
     /** True bila [b] valid dan pusatnya berada di dalam layar. Layar 0x0 (tak diketahui) hanya memeriksa validitas. */
@@ -219,9 +242,10 @@ class SelectionVerifier {
         if (!OptionLocator.enoughPresent(question, snap, 0.5)) {
             return SelectionVerdict.fin(UiInteractionStatus.NEEDS_REVIEW, UiReason.OPTIONS_CHANGED)
         }
+        val assoc = OptionControlAssociator.associate(question, snap)
         val nodes = LinkedHashMap<String, UiNode?>()
         for (o in question.options) {
-            when (val loc = OptionLocator.locate(o, snap)) {
+            when (val loc = assoc.locationOf(o.optionId)) {
                 is OptionLocation.Found -> { nodes[o.optionId] = loc.node }
                 is OptionLocation.NotFound -> { nodes[o.optionId] = null }
                 is OptionLocation.Ambiguous -> {
@@ -235,7 +259,9 @@ class SelectionVerifier {
         val targetNode = nodes[target.optionId]
             ?: return SelectionVerdict.fin(UiInteractionStatus.NEEDS_REVIEW, UiReason.OPTION_NOT_FOUND, "target_gone")
 
-        val othersSelected = nodes.filter { it.key != target.optionId && it.value?.isSelected == true }.keys.toList()
+        val othersSelected = nodes.filter { it.key != target.optionId && it.value?.isSelected == true }.keys.toMutableList()
+        // Stage 17.6: kontrol jawaban yang tidak terpetakan ke opsi mana pun (mis. tombol E) ikut terpilih -> bukan pilihan bersih.
+        if (assoc.unmappedSelected) othersSelected.add("unmapped_control")
         val exposed = nodes.values.any { it != null && (it.isCheckable || it.isSelected) }
 
         if (targetNode.isSelected) {
@@ -251,16 +277,20 @@ class SelectionVerifier {
     }
 
     /** Stage 17.5B: True bila ada opsi SELAIN [target] yang sudah terpilih pada [snap]. */
-    fun otherSelected(question: ParsedQuestion, target: AnswerOption, snap: UiScreenSnapshot): Boolean =
-        question.options.any { o ->
-            o.optionId != target.optionId && (OptionLocator.locate(o, snap) as? OptionLocation.Found)?.node?.isSelected == true
+    fun otherSelected(question: ParsedQuestion, target: AnswerOption, snap: UiScreenSnapshot): Boolean {
+        val assoc = OptionControlAssociator.associate(question, snap)
+        return assoc.unmappedSelected || question.options.any { o ->
+            o.optionId != target.optionId && (assoc.locationOf(o.optionId) as? OptionLocation.Found)?.node?.isSelected == true
         }
+    }
 
     /** True bila tidak ada opsi lain yang terpilih dan target sudah terpilih (dipakai untuk melewati klik ulang). */
     fun alreadySelected(question: ParsedQuestion, target: AnswerOption, snap: UiScreenSnapshot): Boolean {
         var targetSelected = false
+        val assoc = OptionControlAssociator.associate(question, snap)
+        if (assoc.unmappedSelected) return false
         for (o in question.options) {
-            val loc = OptionLocator.locate(o, snap)
+            val loc = assoc.locationOf(o.optionId)
             if (loc !is OptionLocation.Found) continue
             if (o.optionId == target.optionId) targetSelected = loc.node.isSelected
             else if (loc.node.isSelected) return false
@@ -284,7 +314,8 @@ class NavigationActionHandler(private val cfg: UiInteractionConfig) {
      * "Selesai") tidak pernah menjadi kandidat navigasi, dan gabungan bounds opsi menjadi [NavScreenSnapshot.contentBounds].
      */
     internal fun toNavSnapshot(snap: UiScreenSnapshot, question: ParsedQuestion? = null): NavScreenSnapshot {
-        val optionNodes = if (question != null) OptionLocator.locateAll(question, snap).values.toList() else emptyList()
+        // Stage 17.6: semua kontrol jawaban (terpetakan maupun tidak, mis. tombol E) bukan kandidat navigasi.
+        val optionNodes = if (question != null) OptionControlAssociator.associate(question, snap).allControlNodes() else emptyList()
         fun overlapsOption(n: UiNode): Boolean {
             val b = n.bounds?.takeIf { it.isValid } ?: return false
             return optionNodes.any { o ->

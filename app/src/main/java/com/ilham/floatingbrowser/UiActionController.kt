@@ -186,10 +186,13 @@ class UiActionController(
                 is UiScreenRead.Unavailable -> return unavailable(r, false)
                 is UiScreenRead.Snapshot -> r.snapshot
             }
-            val located = when (val l = selectionHandler.locate(q, option, first, clock())) {
+            val firstLoc = when (val l = selectionHandler.locate(q, option, first, clock())) {
                 is Located.Stop -> return done(l.status, l.reason)
-                is Located.Ok -> l.node
+                is Located.Ok -> l
             }
+            val located = firstLoc.node
+            // Stage 17.6: catat kontrol yang dipakai (mis. "control=B via LABEL_RAIL"); bukan sekadar mencari tombol berdasarkan huruf.
+            notes.add("control=${located.text} via ${firstLoc.method ?: "-"}")
 
             var clickTs = 0L
             var clicked = false
@@ -205,11 +208,14 @@ class UiActionController(
                     is UiScreenRead.Unavailable -> return unavailable(r, false)
                     is UiScreenRead.Snapshot -> r.snapshot
                 }
-                val relocated = when (val l = selectionHandler.locate(q, option, second, clock())) {
+                val secondLoc = when (val l = selectionHandler.locate(q, option, second, clock())) {
                     is Located.Stop -> return done(l.status, l.reason)
-                    is Located.Ok -> l.node
+                    is Located.Ok -> l
                 }
+                val relocated = secondLoc.node
                 selectionHandler.stable(located, relocated)?.let { return done(UiInteractionStatus.FAILED, it) }
+                // Stage 17.6: hubungan opsi -> kontrol harus sama pada dua pembacaan; bila struktur UI berubah, tidak diklik.
+                if (firstLoc.signature != secondLoc.signature) return done(UiInteractionStatus.NEEDS_REVIEW, UiReason.ASSOCIATION_CHANGED)
                 checkpoint()?.let { return it }
 
                 // 4) Satu klik

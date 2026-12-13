@@ -36,7 +36,13 @@ enum class UiReason {
     /** Hasil parsing soal tidak VALID: tidak ada interaksi otomatis. */
     PARSE_NOT_VALID,
     /** Opsi LAIN sudah terpilih sebelum klik; jawaban yang ada tidak ditimpa otomatis. */
-    PRESELECTED_OTHER
+    PRESELECTED_OTHER,
+
+    // Stage 17.6
+    /** Hubungan opsi -> kontrol jawaban tidak dapat dipastikan (label bentrok, urutan rail tidak konsisten, label ganda). */
+    ASSOCIATION_UNCERTAIN,
+    /** Hubungan opsi -> kontrol berbeda antara dua pembacaan layar berturut-turut (struktur UI berubah). */
+    ASSOCIATION_CHANGED
 }
 
 /** Satu node UI yang terbaca. Hanya data (tanpa referensi node Accessibility). */
@@ -53,6 +59,9 @@ data class UiNode(
     val className: String? = null
 )
 
+/** Stage 17.6: satu teks terlihat yang bukan node interaktif. Hanya data (tanpa referensi node Accessibility). */
+data class UiTextNode(val text: String, val bounds: NavBounds?)
+
 /** Seluruh isi layar pada satu waktu baca. [texts] berurutan sesuai penelusuran pohon UI. */
 data class UiScreenSnapshot(
     /** Node interaktif (clickable / checkable / Button) yang berlabel. */
@@ -61,7 +70,12 @@ data class UiScreenSnapshot(
     val texts: List<String>,
     val screenWidth: Int,
     val screenHeight: Int,
-    val timestamp: Long
+    val timestamp: Long,
+    /**
+     * Stage 17.6: teks terlihat NON-interaktif beserta bounds-nya (mis. isi pilihan jawaban yang dipisah dari tombol
+     * A-E). Kosong bila pembaca tidak menyediakannya (perilaku lama: hanya node interaktif yang punya bounds).
+     */
+    val textNodes: List<UiTextNode> = emptyList()
 )
 
 sealed class UiScreenRead {

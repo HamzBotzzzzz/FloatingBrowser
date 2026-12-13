@@ -86,6 +86,8 @@ class AccessibilityUiWalker(private val ownPackage: String) {
 
     val nodes = ArrayList<UiNode>()
     val texts = ArrayList<String>()
+    /** Stage 17.6: teks non-interaktif + bounds (untuk menghubungkan isi pilihan dengan kontrol jawaban). */
+    val textNodes = ArrayList<UiTextNode>()
     private var visited = 0
     private val deadline = SystemClock.uptimeMillis() + UiNodeInfo.TIME_BUDGET_MS
 
@@ -115,6 +117,7 @@ class AccessibilityUiWalker(private val ownPackage: String) {
                 ))
                 return // anak-anak sudah menjadi bagian label node ini
             }
+            if (textNodes.size < UiNodeInfo.MAX_TEXTS) textNodes.add(UiTextNode(label, UiNodeInfo.boundsOf(node)))
         }
         for (i in 0 until node.childCount) {
             val child: AccessibilityNodeInfo? = try { node.getChild(i) } catch (e: RuntimeException) { null }

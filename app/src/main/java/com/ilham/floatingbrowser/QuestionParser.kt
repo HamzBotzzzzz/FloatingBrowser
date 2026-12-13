@@ -115,7 +115,12 @@ class ParserConfig(
     val maxOptionLinesHard: Int = 8,
     /** Opsi tanpa label: jumlah maksimum opsi dan panjang maksimum tiap baris opsi. */
     val maxUnlabeledOptions: Int = 10,
-    val maxUnlabeledLineChars: Int = 120
+    val maxUnlabeledLineChars: Int = 120,
+    /**
+     * Stage 17.6: baris yang hanya berisi label tombol jawaban polos berurutan ("A" "B" "C" "D" "E" atau "1 2 3 4")
+     * adalah kontrol UI, bukan isi soal/opsi. Dibuang sebelum parsing; bila hasilnya jadi tidak valid, parsing diulang tanpa membuangnya.
+     */
+    val stripControlRails: Boolean = true
 ) {
     companion object {
         private const val ARROWS = "[<>«»‹›→←↑↓▶◀\\s]*"
@@ -267,15 +272,57 @@ object QuestionParser {
     ): ParsedQuestion {
         // Baris instruksi UI dibuang lebih dulu; bila pertanyaan jadi kosong karenanya, ulangi tanpa membuangnya
         // (soal yang memang berbunyi "Pilih jawaban yang benar" tidak boleh hilang).
-        val withStrip = parseOnce(raw, nowMs, id, cfg, stripInstructions = true)
+        val rails = cfg.stripControlRails
+        val withStrip = parseOnce(raw, nowMs, id, cfg, stripInstructions = true, stripRails = rails)
         if (withStrip.issues.contains(ParseIssue.EMPTY_QUESTION) && cfg.instructionLinePatterns.isNotEmpty()) {
-            val keep = parseOnce(raw, nowMs, id, cfg, stripInstructions = false)
+            val keep = parseOnce(raw, nowMs, id, cfg, stripInstructions = false, stripRails = rails)
+            if (keep.parsingStatus != ParsingStatus.INVALID) return keep
+        }
+        // Stage 17.6: bila membuang "baris label tombol" membuat soal tidak valid, baris itu mungkin isi soal yang sah (mis. opsi "A", "B").
+        if (rails && withStrip.removedNoise.isNotEmpty() && withStrip.parsingStatus == ParsingStatus.INVALID) {
+            val keep = parseOnce(raw, nowMs, id, cfg, stripInstructions = true, stripRails = false)
             if (keep.parsingStatus != ParsingStatus.INVALID) return keep
         }
         return withStrip
     }
 
-    private fun parseOnce(raw: String, nowMs: Long, id: String, cfg: ParserConfig, stripInstructions: Boolean): ParsedQuestion {
+    /**
+     * Stage 17.6: indeks baris (pada [lines]) yang membentuk deretan label tombol jawaban polos. Deretan = baris-baris
+     * berurutan (baris kosong dilewati) yang tiap barisnya hanya berisi token polos (huruf tunggal atau angka 1-2 digit,
+     * TANPA tanda baca) dan seluruh token membentuk urutan A,B,C,.. / a,b,c,.. / 1,2,3,.. mulai dari yang pertama, minimal 2.
+     * Satu huruf yang berdiri sendiri di dalam soal TIDAK dibuang; label berpenanda ("A.", "B)") adalah opsi, bukan tombol.
+     */
+    internal fun controlRailIndices(lines: List<String>): Set<Int> {
+        val out = HashSet<Int>()
+        var runIdx = ArrayList<Int>()
+        var tokens = ArrayList<String>()
+        fun flush() {
+            if (tokens.size >= 2 && isOrdinalRun(tokens)) out.addAll(runIdx)
+            runIdx = ArrayList(); tokens = ArrayList()
+        }
+        for ((i, l) in lines.withIndex()) {
+            val t = l.trim()
+            if (t.isEmpty()) continue
+            val parts = t.split(Regex("\\s+"))
+            if (parts.all { Regex("^(?:[A-Za-z]|[0-9]{1,2})$").matches(it) }) { runIdx.add(i); tokens.addAll(parts) } else flush()
+        }
+        flush()
+        return out
+    }
+
+    private fun isOrdinalRun(tokens: List<String>): Boolean {
+        val first = tokens[0]
+        val next: (String) -> String? = when {
+            first == "A" -> { s: String -> if (s.length == 1 && s[0] in 'A'..'Y') (s[0] + 1).toString() else null }
+            first == "a" -> { s: String -> if (s.length == 1 && s[0] in 'a'..'y') (s[0] + 1).toString() else null }
+            first == "1" -> { s: String -> s.toIntOrNull()?.let { (it + 1).toString() } }
+            else -> return false
+        }
+        for (k in 1 until tokens.size) if (tokens[k] != next(tokens[k - 1])) return false
+        return true
+    }
+
+    private fun parseOnce(raw: String, nowMs: Long, id: String, cfg: ParserConfig, stripInstructions: Boolean, stripRails: Boolean = false): ParsedQuestion {
         val issues = LinkedHashSet<ParseIssue>()
         val rawTrim = raw.trim()
         if (rawTrim.isEmpty()) {
@@ -292,6 +339,14 @@ object QuestionParser {
             val isNoise = t.isNotEmpty() && (cfg.noiseLinePatterns.any { it.matches(t) } ||
                 (stripInstructions && cfg.instructionLinePatterns.any { it.matches(t) }))
             if (isNoise) removed.add(t) else kept.add(line.trimEnd())
+        }
+        if (stripRails) {
+            val railIdx = controlRailIndices(kept)
+            if (railIdx.isNotEmpty()) {
+                val keptNoRail = ArrayList<String>(kept.size)
+                for ((i, l) in kept.withIndex()) if (i in railIdx) removed.add(l.trim()) else keptNoRail.add(l)
+                kept.clear(); kept.addAll(keptNoRail)
+            }
         }
         val text = kept.joinToString("\n").trim()
         if (text.isEmpty()) {

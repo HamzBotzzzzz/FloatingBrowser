@@ -215,7 +215,7 @@ class AccessibilityReaderService : AccessibilityService() {
         val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
         val roots = forEachAppRoot(screen) { walker.addRoot(it) }
         if (roots == 0) return UiScreenRead.Unavailable(false)
-        return UiScreenRead.Snapshot(UiScreenSnapshot(walker.nodes, walker.texts, screenWidth, screenHeight, System.currentTimeMillis()))
+        return UiScreenRead.Snapshot(UiScreenSnapshot(walker.nodes, walker.texts, screenWidth, screenHeight, System.currentTimeMillis(), walker.textNodes))
     }
 
     /**
