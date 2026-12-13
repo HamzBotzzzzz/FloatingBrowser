@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     /** True bila MainActivity ditutup sebelum tampil karena belum ada sesi password. */
     private var blocked = false
     private var awaitingGate = false
+    /** START ditahan sampai pengguna mengaktifkan Accessibility Service lalu kembali. */
+    private var awaitingAccessibility = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -239,6 +241,19 @@ class MainActivity : Activity() {
         GuestAccess.ensureLoaded(this)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (blocked || !::activateButton.isInitialized || !awaitingAccessibility) return
+
+        if (AccessibilityReaderService.isEnabled(this)) {
+            awaitingAccessibility = false
+            continueActivationAfterAccessibility()
+        } else {
+            awaitingAccessibility = false
+            Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onStop() {
         if (!blocked) {
             FloatingService.stateListener = null
@@ -278,6 +293,30 @@ class MainActivity : Activity() {
                     Uri.parse("package:$packageName")
                 )
             )
+            return
+        }
+
+        // Hybrid Extraction membutuhkan Accessibility Node sebagai fallback ketika OCR tidak cukup.
+        // Pengguna tetap mengaktifkannya sendiri melalui halaman Settings Android.
+        if (!AccessibilityReaderService.isEnabled(this)) {
+            awaitingAccessibility = true
+            Toast.makeText(this, R.string.s11_a11y_open_settings, Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: RuntimeException) {
+                awaitingAccessibility = false
+                Toast.makeText(this, R.string.s11_a11y_settings_failed, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+
+        continueActivationAfterAccessibility()
+    }
+
+    /** Lanjutkan urutan permission setelah Accessibility sudah aktif. */
+    private fun continueActivationAfterAccessibility() {
+        if (!AccessibilityReaderService.isEnabled(this)) {
+            Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
             return
         }
 

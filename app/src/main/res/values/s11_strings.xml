@@ -12,4 +12,8 @@
     <string name="s11_guest_err_server">Akun Guest: server bermasalah. Akses belum diverifikasi.</string>
     <string name="s11_guest_err_response">Akun Guest: respons server tidak sesuai. Akses belum diverifikasi.</string>
     <string name="s11_a11y_description">Floating Browser Accessibility Service - membaca konten layar untuk mode fallback</string>
+    <string name="s11_a11y_service_label">Floating Browser Accessibility</string>
+    <string name="s11_a11y_open_settings">Aktifkan Floating Browser di pengaturan Accessibility untuk mengaktifkan fallback pembacaan teks. Setelah aktif, kembali ke aplikasi.</string>
+    <string name="s11_a11y_required">Accessibility belum aktif. Tekan START lagi dan aktifkan Floating Browser Accessibility.</string>
+    <string name="s11_a11y_settings_failed">Pengaturan Accessibility tidak dapat dibuka. Buka manual melalui Pengaturan Android.</string>
 </resources>
