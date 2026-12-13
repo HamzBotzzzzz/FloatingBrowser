@@ -84,9 +84,10 @@ object AnswerMatcher {
 
     private val CUE = Regex("(?i)(?:jawaban(?:nya)?(?:\\s+yang)?(?:\\s+paling)?(?:\\s+(?:benar|tepat))?|" +
         "the\\s+(?:correct\\s+)?answer|correct\\s+(?:answer|option|choice)|answer|" +
-        "pilihan\\s+(?:yang\\s+)?(?:benar|tepat)|opsi\\s+(?:yang\\s+)?(?:benar|tepat)|yang\\s+benar)" +
+        "pilihan\\s+(?:yang\\s+)?(?:benar|tepat)|opsi\\s+(?:yang\\s+)?(?:benar|tepat)|yang\\s+benar|" +
+        "(?:opsi|option|pilihan|choice)(?=\\s+(?:[A-Za-z]|\\d{1,2})(?![A-Za-z0-9])))" +
         "\\s*(?:adalah|ialah|yaitu|is|are|=|:|->|→|–|—|-)?\\s*")
-    private val LABEL_TOKEN = Regex("^[*(\\[\"“_]*(?:\\(([a-z])\\)|([A-Z])(?![A-Za-z])|([a-z])(?=\\))|(\\d{1,2})(?!\\d)(?![.,]\\d))[)\\]\"”_*]*")
+    private val LABEL_TOKEN = Regex("^[*(\\[\"“_]*(?:\\(([a-z])\\)|([A-Z])(?![A-Za-z])|([a-z])(?=\\))|(\\d{1,2})(?!\\d)(?![.,]\\d)|([a-z])(?![A-Za-z0-9]))[)\\]\"”_*]*")
     private val CONNECTOR = Regex("(?i)^\\s*(?:,|/|&|\\bdan\\b|\\batau\\b|\\band\\b|\\bor\\b)\\s*")
     private val LINE_LABEL = Regex("^\\s*(?:[-*•]\\s*)?[*_]*\\(?(?:([A-Z])|([a-z])|(\\d{1,2}))[.)\\]:][*_]*\\s+(.+)$")
     private val BARE = Regex("^[\\s*_\"“(\\[]*(?:([A-Za-z])|(\\d{1,2}))[\\s)\\].:*_\"”]*$")
@@ -106,7 +107,8 @@ object AnswerMatcher {
     ): AnswerMatchResult {
         val original = ai.responseText
         fun fail(status: AnswerMatchStatus, vararg notes: String) = AnswerMatchResult(
-            parsed.questionId, null, null, null, 0.0, AnswerMatchMethod.NONE, status, original, nowMs, emptyList(), notes.toList())
+            parsed.questionId, null, null, null, 0.0, AnswerMatchMethod.NONE, status, original, nowMs, emptyList(), notes.toList(),
+            parsed.fingerprint)
 
         if (ai.questionId != parsed.questionId) return fail(AnswerMatchStatus.QUESTION_ID_MISMATCH, "ai_question_id:${ai.questionId}")
         if (!ai.isSuccess) return fail(AnswerMatchStatus.INVALID_RESPONSE, "ai_status:${ai.status}", "ai_failure:${ai.failure}")
@@ -134,7 +136,7 @@ object AnswerMatcher {
                     for (lab in labels) {
                         if (isNegated(lab.after)) { notes.add("negated_label:${lab.token}"); continue }
                         val res = resolveLabel(lab.token, options, optNorm)
-                        if (res.idxs.isEmpty()) { unknownLabel = unknownLabel ?: lab.token; continue }
+                        if (res.idxs.isEmpty()) { if (!lab.bareLower) unknownLabel = unknownLabel ?: lab.token; continue }
                         var idxs = res.idxs
                         // "B. Jakarta": teks yang menyertai harus sejalan dengan opsi berlabel itu.
                         val tail = lab.after
@@ -152,6 +154,11 @@ object AnswerMatcher {
                 val pe = matchPhrase(phrase, line, optNorm, cfg)
                 if (pe != null) ev.add(pe) else unmatchedPhrases.add(phrase)
             }
+        }
+
+        // ---- optionId eksplisit (Stage 17.5B): bila respons memuat id opsi milik soal AKTIF, itu bukti label kuat.
+        for ((i, o) in options.withIndex()) {
+            if (o.optionId.isNotEmpty() && containsId(original, o.optionId)) ev.add(Ev(Tier.CUE_LABEL, setOf(i), original))
         }
 
         // ---- LABEL polos: seluruh respons hanya label
@@ -314,6 +321,31 @@ object AnswerMatcher {
         return result(parsed, options, optNorm, if (status == AnswerMatchStatus.MATCHED) idx else null, conf, method, status, original, nowMs, cands, notes)
     }
 
+    /** [id] muncul utuh (tidak diikuti huruf/angka, mis. ":1" bukan awal ":10"). */
+    private fun containsId(text: String, id: String): Boolean {
+        var from = 0
+        while (true) {
+            val at = text.indexOf(id, from)
+            if (at < 0) return false
+            val after = at + id.length
+            val before = if (at == 0) ' ' else text[at - 1]
+            if ((after >= text.length || !text[after].isLetterOrDigit()) && !before.isLetterOrDigit()) return true
+            from = at + 1
+        }
+    }
+
+    /**
+     * Stage 17.5B: apakah [result] masih sah untuk soal [parsed] yang sekarang aktif. Hasil lama tidak dipakai bila
+     * questionId, sidik jari soal/opsi, atau opsi yang dipilih (id + label + teks) berbeda.
+     */
+    fun isStillValid(result: AnswerMatchResult, parsed: ParsedQuestion): Boolean {
+        if (!result.isMatched || result.questionId != parsed.questionId) return false
+        if (result.questionFingerprint.isNotEmpty() && result.questionFingerprint != parsed.fingerprint) return false
+        val o = parsed.options.firstOrNull { it.optionId == result.matchedOptionId } ?: return false
+        return o.optionLabel == result.matchedOptionLabel &&
+            AnswerText.normalize(o.optionText) == AnswerText.normalize(result.matchedOptionText)
+    }
+
     private fun methodOf(e: Ev) = when (e.tier) {
         Tier.CUE_LABEL -> AnswerMatchMethod.LABEL_EXPLICIT
         Tier.BARE_LABEL -> AnswerMatchMethod.LABEL_BARE
@@ -332,7 +364,7 @@ object AnswerMatcher {
     ): AnswerMatchResult {
         val o = if (status == AnswerMatchStatus.MATCHED) idx?.let { options[it] } else null
         return AnswerMatchResult(parsed.questionId, o?.optionId, o?.optionLabel, o?.optionText,
-            Math.round(conf * 100.0) / 100.0, method, status, original, nowMs, cands, notes)
+            Math.round(conf * 100.0) / 100.0, method, status, original, nowMs, cands, notes, parsed.fingerprint)
     }
 
     private fun candidate(o: AnswerOption, score: Double, reason: String) =
@@ -340,7 +372,7 @@ object AnswerMatcher {
 
     // ------------------------------------------------------------------ Pembantu parsing
 
-    private class Lab(val token: String, val after: String)
+    private class Lab(val token: String, val after: String, val bareLower: Boolean = false)
 
     /** Label (dan daftar "A atau B") yang langsung mengikuti cue; [Lab.after] = teks setelah label sampai akhir kalimat. */
     private fun parseLabels(restIn: String): List<Lab> {
@@ -356,11 +388,11 @@ object AnswerMatcher {
             val next = after.trimStart(' ', '.', ':', ')', ']').take(16).lowercase(Locale.ROOT)
             val conn = CONNECTOR.find(after)
             val okFollow = after.isBlank() || after[0] in ".,;:!)]*_" || next.isEmpty() || conn != null ||
-                Regex("^(karena|because|since|yaitu|which|sebab|-|–|—|\\()").containsMatchIn(next)
+                Regex("^(karena|because|since|yaitu|which|sebab|salah|benar|tepat|keliru|wrong|incorrect|correct|bukan|is\\b|adalah|-|–|—|\\()").containsMatchIn(next)
             if (!okFollow) break
             val tailAll = after.trimStart(' ', '.', ':', ')', ']', '-', '–', '—', '*', '_')
             val sentenceEnd = Regex("[.;!?](?:\\s|$)").find(tailAll)?.range?.first ?: tailAll.length
-            out.add(Lab(tok, tailAll.substring(0, sentenceEnd)))
+            out.add(Lab(tok, tailAll.substring(0, sentenceEnd), m.groupValues[5].isNotEmpty()))
             if (conn == null) break
             rest = after.substring(conn.range.last + 1)
         }

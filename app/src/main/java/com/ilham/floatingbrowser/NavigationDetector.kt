@@ -26,7 +26,8 @@ object NavigationLabels {
 
     /** Pengisi yang tidak mengubah arti tombol ("Next question"). */
     private val STRONG_FILLER = setOf("question", "soal", "pertanyaan", "page", "halaman", "step", "langkah", "answer", "jawaban")
-    private val WEAK_FILLER = setOf("to", "ke", "the", "quiz", "kuis", "ujian", "test", "tes", "exam", "section", "bagian")
+    private val WEAK_FILLER = setOf("to", "ke", "the", "quiz", "kuis", "ujian", "test", "tes", "exam", "section", "bagian",
+        "answers", "attempt", "percobaan", "save", "simpan", "and", "dan", "all", "semua", "turn", "in")
 
     private const val MAX_TOKENS = 4
     private const val MAX_RAW_CHARS = 40
@@ -53,8 +54,12 @@ object NavigationLabels {
             val kw = KEYWORDS[t]
             when {
                 kw != null -> {
-                    if (type != null && type != kw) return null // "back next": campuran, bukan satu tombol
-                    type = kw
+                    // "back next": campuran, bukan satu tombol. Submit+Finish ("Submit and finish") satu tombol terminal.
+                    if (type != null && type != kw) {
+                        val bothTerminal = type.isTerminal && kw.isTerminal
+                        if (!bothTerminal) return null
+                        type = NavigationType.SUBMIT
+                    } else type = kw
                 }
                 t in STRONG_FILLER -> Unit
                 t in WEAK_FILLER -> strong = false
@@ -161,10 +166,18 @@ object NavigationDetector {
             return result(NavigationDetectionStatus.DISABLED, null, false, elements, "all_forward_disabled")
         }
 
-        val ranked = usable.sortedByDescending { it.confidence + contextBias(it.navigationType, progress) }
+        // Tanpa indikator halaman, tombol "soal berikutnya" dan tombol kirim/selesai bisa hadir bersamaan: yang
+        // memajukan soal diutamakan; kirim/selesai tidak boleh menang hanya karena skornya sedikit lebih tinggi.
+        val mixedGroups = progress == null && usable.any { it.navigationType.isAdvance } && usable.any { it.navigationType.isTerminal }
+        fun bias(e: NavigationElement): Double {
+            var b = contextBias(e.navigationType, progress)
+            if (mixedGroups) b += if (e.navigationType.isAdvance) 0.10 else -0.20
+            return b
+        }
+        val ranked = usable.sortedByDescending { it.confidence + bias(it) }
         val top = ranked[0]
-        val topScore = top.confidence + contextBias(top.navigationType, progress)
-        val rivals = ranked.drop(1).filter { it.confidence + contextBias(it.navigationType, progress) >= topScore - AMBIGUITY_MARGIN }
+        val topScore = top.confidence + bias(top)
+        val rivals = ranked.drop(1).filter { it.confidence + bias(it) >= topScore - AMBIGUITY_MARGIN }
         if (rivals.isNotEmpty()) {
             val flagged = (listOf(top) + rivals).toSet()
             val marked = elements.map { if (it in flagged) it.copy(needsReview = true) else it }
@@ -219,6 +232,12 @@ object NavigationDetector {
                 if (m.type.isForward && lower) s += 0.10
                 if (m.type == NavigationType.PREVIOUS && (lower || topLeft)) s += 0.10
             }
+        }
+        // Hubungan dengan halaman aktif: tombol maju yang berada DI ATAS isi soal (header/toolbar) kemungkinan
+        // bukan tombol soal berikutnya; yang berada di bawah/sejajar isi soal sedikit diutamakan.
+        val content = snap.contentBounds?.takeIf { it.isValid }
+        if (b != null && content != null && m.type.isForward) {
+            if (b.centerY < content.top) s -= 0.20 else if (b.centerY >= content.bottom - content.height / 4) s += 0.05
         }
         if (b == null) s = minOf(s, NO_BOUNDS_CAP)
         if (kind == Kind.OCR_LINE) s = minOf(s, OCR_ONLY_CAP)

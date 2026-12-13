@@ -90,8 +90,9 @@ fun main() {
     }
     run {
         val r = det(snap(btn("Next"), btn("Submit", BTN_SUBMIT)))
-        check("Next+Submit tanpa konteks -> AMBIGUOUS", r.detectionStatus == NavigationDetectionStatus.AMBIGUOUS &&
-            r.primaryNavigation == null && r.needsReview && r.detectedElements.filter { it.needsReview }.size == 2)
+        // Stage 17.5B: tanpa indikator halaman, tombol yang memajukan soal diutamakan atas Submit (sebelumnya AMBIGUOUS).
+        check("Next+Submit tanpa konteks -> Next (17.5B)", r.detectionStatus == NavigationDetectionStatus.FOUND &&
+            r.primaryNavigation?.navigationType == NavigationType.NEXT && !r.needsReview)
     }
     check("Next+Submit, Soal 3 dari 10 -> Next",
         typeOf(det(snap(btn("Next"), btn("Submit", BTN_SUBMIT), texts = listOf("Soal 3 dari 10")))) == NavigationType.NEXT)

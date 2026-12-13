@@ -63,7 +63,12 @@ class AnswerMatchResult(
     /** Opsi yang masih mungkin (kosong bila MATCHED atau tidak ada petunjuk). */
     val candidates: List<AnswerCandidate> = emptyList(),
     /** Kode alasan singkat untuk log/diagnosis, mis. multiple_answers, unknown_label:E, hedged. */
-    val notes: List<String> = emptyList()
+    val notes: List<String> = emptyList(),
+    /**
+     * Stage 17.5B: sidik jari soal ([ParsedQuestion.fingerprint]) saat pencocokan dibuat. Kosong = tidak diketahui
+     * (kompatibilitas). Hasil hanya sah untuk soal dengan sidik jari yang sama.
+     */
+    val questionFingerprint: String = ""
 ) {
     val isMatched: Boolean get() = matchStatus == AnswerMatchStatus.MATCHED
     override fun toString() = "AnswerMatch[$questionId $matchStatus ${matchedOptionLabel ?: "-"} " +
@@ -111,6 +116,20 @@ class AnswerMatchStore {
 
     /** Hasil untuk pertanyaan tertentu, atau null bila yang tersimpan milik pertanyaan lain. */
     fun forQuestion(questionId: String): AnswerMatchResult? = latestResult?.takeIf { it.questionId == questionId }
+
+    /**
+     * Stage 17.5B: hasil untuk soal [parsed] hanya bila questionId DAN sidik jari soal/opsi sama. Hasil basi
+     * (soal atau opsi berubah) tidak dikembalikan dan dibuang agar tidak dipakai ulang.
+     */
+    fun forQuestion(parsed: ParsedQuestion): AnswerMatchResult? {
+        val r = latestResult ?: return null
+        if (r.questionId != parsed.questionId) return null
+        if (r.questionFingerprint.isNotEmpty() && r.questionFingerprint != parsed.fingerprint) {
+            latestResult = null
+            return null
+        }
+        return r
+    }
 
     fun update(result: AnswerMatchResult): AnswerMatchResult { latestResult = result; return result }
 

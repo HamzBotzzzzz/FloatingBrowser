@@ -11,6 +11,12 @@ enum class NavigationType {
 
     /** Arah maju (menuju soal/halaman berikutnya atau akhir); PREVIOUS bukan navigasi utama. */
     val isForward: Boolean get() = this != PREVIOUS
+
+    /** Maju ke soal/halaman berikutnya (Next/Continue). Berbeda dari [isTerminal]. */
+    val isAdvance: Boolean get() = this == NEXT || this == CONTINUE
+
+    /** Mengirim / mengakhiri ujian (Submit/Finish): tidak pernah dianggap "soal berikutnya". */
+    val isTerminal: Boolean get() = this == SUBMIT || this == FINISH
 }
 
 /** Asal kandidat/elemen. BOTH = Accessibility dan OCR sama-sama menemukan elemen yang sama. */
@@ -121,5 +127,10 @@ data class NavScreenSnapshot(
     /** Teks lain di layar (untuk konteks, mis. "Soal 3 dari 10"). */
     val screenTexts: List<String> = emptyList(),
     val screenWidth: Int = 0,
-    val screenHeight: Int = 0
+    val screenHeight: Int = 0,
+    /**
+     * Stage 17.5B: area isi soal aktif (gabungan bounds opsi/pertanyaan yang terbaca), bila diketahui. Dipakai untuk
+     * menilai hubungan tombol dengan halaman aktif: tombol maju berada di bawah/sejajar isi soal, bukan di header.
+     */
+    val contentBounds: NavBounds? = null
 )

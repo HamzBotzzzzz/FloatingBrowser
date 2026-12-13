@@ -195,6 +195,9 @@ class UiActionController(
             var clicked = false
             if (cfg.skipClickIfAlreadySelected && selectionVerifier.alreadySelected(q, option, first)) {
                 notes.add("already_selected_no_click")
+            } else if (!cfg.overridePreselected && selectionVerifier.otherSelected(q, option, first)) {
+                // Stage 17.5B: jawaban lain sudah dipilih sebelumnya; jangan menimpanya secara otomatis.
+                return done(UiInteractionStatus.NEEDS_REVIEW, UiReason.PRESELECTED_OTHER)
             } else {
                 // 3) Baca ulang tepat sebelum klik: target harus sama dan tidak bergeser
                 checkpoint()?.let { return it }
@@ -267,7 +270,7 @@ class UiActionController(
                 notes.addAll(ctx.notes)
                 return done(UiInteractionStatus.NEEDS_REVIEW, UiReason.SCREEN_CHANGED)
             }
-            val gate1 = when (val g = navHandler.locate(n1, navigationStore?.latest(), clock())) {
+            val gate1 = when (val g = navHandler.locate(n1, navigationStore?.latest(), clock(), q)) {
                 is NavGate.Stop -> { notes.addAll(g.notes); return done(g.status, g.reason) }
                 is NavGate.Ok -> g
             }
@@ -278,7 +281,7 @@ class UiActionController(
                 is UiScreenRead.Unavailable -> return unavailable(r, true)
                 is UiScreenRead.Snapshot -> r.snapshot
             }
-            val gate2 = when (val g = navHandler.locate(n2, navigationStore?.latest(), clock())) {
+            val gate2 = when (val g = navHandler.locate(n2, navigationStore?.latest(), clock(), q)) {
                 is NavGate.Stop -> { notes.addAll(g.notes); return done(g.status, g.reason) }
                 is NavGate.Ok -> g
             }

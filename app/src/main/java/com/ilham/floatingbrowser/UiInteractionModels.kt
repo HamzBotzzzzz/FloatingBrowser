@@ -29,7 +29,14 @@ enum class UiReason {
     SELECTION_NOT_CONFIRMED, SELECTION_STATE_UNKNOWN, WRONG_OPTION_SELECTED, MULTIPLE_SELECTED,
     // Navigasi
     NAV_NOT_FOUND, NAV_AMBIGUOUS, NAV_DISABLED, NAV_UNSAFE_TYPE, NAV_UNKNOWN_ENABLED, NAV_CHANGED, NAV_NOT_CONFIRMED, NAV_NO_NEW_QUESTION,
-    NAV_NEEDS_REVIEW
+    NAV_NEEDS_REVIEW,
+    // Stage 17.5B
+    /** Soal/opsi di layar tidak lagi sama dengan soal yang dicocokkan (opsi hilang/berganti), atau sidik jari berbeda. */
+    OPTIONS_CHANGED,
+    /** Hasil parsing soal tidak VALID: tidak ada interaksi otomatis. */
+    PARSE_NOT_VALID,
+    /** Opsi LAIN sudah terpilih sebelum klik; jawaban yang ada tidak ditimpa otomatis. */
+    PRESELECTED_OTHER
 }
 
 /** Satu node UI yang terbaca. Hanya data (tanpa referensi node Accessibility). */
@@ -129,5 +136,9 @@ class UiInteractionConfig(
     /** Dapatkan pilihan yang sudah terpilih tanpa klik ulang (mencegah toggle-off pada checkbox). */
     val skipClickIfAlreadySelected: Boolean = true,
     /** Batas waktu seluruh siklus (ms). Terlampaui -> FAILED/TIMEOUT. */
-    val cycleTimeoutMs: Long = 30_000L
+    val cycleTimeoutMs: Long = 30_000L,
+    /** Stage 17.5B: bila true, opsi lain yang sudah terpilih boleh ditimpa; default false (berhenti NEEDS_REVIEW). */
+    val overridePreselected: Boolean = false,
+    /** Stage 17.5B: bagian minimal opsi soal yang harus masih ditemukan di layar (opsi berganti -> OPTIONS_CHANGED). */
+    val minOptionsPresentFraction: Double = 0.5
 )

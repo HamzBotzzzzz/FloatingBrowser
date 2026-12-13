@@ -36,6 +36,21 @@ sealed class OptionLocation {
 
 object OptionLocator {
 
+    /** Node tiap opsi yang ditemukan pada layar (opsi yang tidak ditemukan / ambigu tidak ikut). */
+    fun locateAll(question: ParsedQuestion, snap: UiScreenSnapshot): Map<String, UiNode> {
+        val out = LinkedHashMap<String, UiNode>()
+        for (o in question.options) (locate(o, snap) as? OptionLocation.Found)?.let { out[o.optionId] = it.node }
+        return out
+    }
+
+    /** True bila setidaknya [fraction] dari opsi soal masih ditemukan di [snap]. */
+    fun enoughPresent(question: ParsedQuestion, snap: UiScreenSnapshot, fraction: Double): Boolean {
+        val n = question.options.size
+        if (n == 0) return false
+        val found = question.options.count { locate(it, snap) !is OptionLocation.NotFound }
+        return found >= Math.ceil(n * fraction).toInt()
+    }
+
     /** Teks node cocok dengan opsi: sama persis (ternormalisasi) dengan teks opsi, atau "label teks". Tidak longgar. */
     private fun matches(nodeNorm: String, optNorm: String, labelNorm: String): Boolean {
         if (nodeNorm.isEmpty() || optNorm.isEmpty()) return false
@@ -96,11 +111,16 @@ class AnswerSelectionHandler(private val cfg: UiInteractionConfig) {
         if (match == null) return Gate.Stop(UiInteractionStatus.FAILED, UiReason.NO_DECISION)
         if (match.questionId != question.questionId) return Gate.Stop(UiInteractionStatus.FAILED, UiReason.QUESTION_MISMATCH)
         if (activeQuestionId != question.questionId) return Gate.Stop(UiInteractionStatus.FAILED, UiReason.QUESTION_NOT_ACTIVE)
+        // Stage 17.5B: hasil pencocokan hanya sah untuk isi soal yang sama (teks soal + opsi).
+        if (match.questionFingerprint.isNotEmpty() && match.questionFingerprint != question.fingerprint) {
+            return Gate.Stop(UiInteractionStatus.FAILED, UiReason.OPTIONS_CHANGED)
+        }
         if (match.matchStatus != AnswerMatchStatus.MATCHED) {
             // AMBIGUOUS / NEEDS_REVIEW: butuh manusia. Lainnya: tidak ada jawaban yang dapat dipakai.
             val review = match.matchStatus == AnswerMatchStatus.AMBIGUOUS || match.matchStatus == AnswerMatchStatus.NEEDS_REVIEW
             return Gate.Stop(if (review) UiInteractionStatus.NEEDS_REVIEW else UiInteractionStatus.FAILED, UiReason.NOT_MATCHED)
         }
+        if (question.parsingStatus != ParsingStatus.VALID) return Gate.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.PARSE_NOT_VALID)
         val age = nowMs - match.timestamp
         if (age < 0 || age > cfg.maxAnswerAgeMs) return Gate.Stop(UiInteractionStatus.FAILED, UiReason.ANSWER_STALE)
         val id = match.matchedOptionId ?: return Gate.Stop(UiInteractionStatus.FAILED, UiReason.OPTION_NOT_IN_QUESTION)
@@ -120,6 +140,10 @@ class AnswerSelectionHandler(private val cfg: UiInteractionConfig) {
             false -> return Located.Stop(UiInteractionStatus.FAILED, UiReason.QUESTION_NOT_ON_SCREEN)
             null -> return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.QUESTION_NOT_ON_SCREEN)
             true -> Unit
+        }
+        // Stage 17.5B: sebagian besar opsi soal harus masih ada di layar; bila tidak, opsi sudah berganti.
+        if (!OptionLocator.enoughPresent(question, snap, cfg.minOptionsPresentFraction)) {
+            return Located.Stop(UiInteractionStatus.NEEDS_REVIEW, UiReason.OPTIONS_CHANGED)
         }
         val node = when (val loc = OptionLocator.locate(option, snap)) {
             is OptionLocation.NotFound -> return Located.Stop(UiInteractionStatus.FAILED, UiReason.OPTION_NOT_FOUND)
@@ -192,6 +216,9 @@ class SelectionVerifier {
             null -> return SelectionVerdict.fin(UiInteractionStatus.NEEDS_REVIEW, UiReason.QUESTION_NOT_ON_SCREEN)
         }
 
+        if (!OptionLocator.enoughPresent(question, snap, 0.5)) {
+            return SelectionVerdict.fin(UiInteractionStatus.NEEDS_REVIEW, UiReason.OPTIONS_CHANGED)
+        }
         val nodes = LinkedHashMap<String, UiNode?>()
         for (o in question.options) {
             when (val loc = OptionLocator.locate(o, snap)) {
@@ -223,6 +250,12 @@ class SelectionVerifier {
         else SelectionVerdict.notYet(UiInteractionStatus.NEEDS_REVIEW, UiReason.SELECTION_STATE_UNKNOWN, "state_not_exposed")
     }
 
+    /** Stage 17.5B: True bila ada opsi SELAIN [target] yang sudah terpilih pada [snap]. */
+    fun otherSelected(question: ParsedQuestion, target: AnswerOption, snap: UiScreenSnapshot): Boolean =
+        question.options.any { o ->
+            o.optionId != target.optionId && (OptionLocator.locate(o, snap) as? OptionLocation.Found)?.node?.isSelected == true
+        }
+
     /** True bila tidak ada opsi lain yang terpilih dan target sudah terpilih (dipakai untuk melewati klik ulang). */
     fun alreadySelected(question: ParsedQuestion, target: AnswerOption, snap: UiScreenSnapshot): Boolean {
         var targetSelected = false
@@ -246,24 +279,41 @@ sealed class NavGate {
 /** Memilih elemen navigasi yang aman diklik. Memakai mesin Stage 14 ([NavigationDetector]) pada tampilan TERBARU. */
 class NavigationActionHandler(private val cfg: UiInteractionConfig) {
 
-    internal fun toNavSnapshot(snap: UiScreenSnapshot): NavScreenSnapshot {
-        val cands = snap.nodes.filter { NavigationLabels.classify(it.text) != null }.map {
+    /**
+     * @param question soal aktif (Stage 17.5B). Bila ada: node yang sebenarnya adalah OPSI soal (mis. opsi berbunyi
+     * "Selesai") tidak pernah menjadi kandidat navigasi, dan gabungan bounds opsi menjadi [NavScreenSnapshot.contentBounds].
+     */
+    internal fun toNavSnapshot(snap: UiScreenSnapshot, question: ParsedQuestion? = null): NavScreenSnapshot {
+        val optionNodes = if (question != null) OptionLocator.locateAll(question, snap).values.toList() else emptyList()
+        fun overlapsOption(n: UiNode): Boolean {
+            val b = n.bounds?.takeIf { it.isValid } ?: return false
+            return optionNodes.any { o ->
+                val ob = o.bounds?.takeIf { it.isValid } ?: return@any false
+                ob.iou(b) >= 0.5 || ob.intersectionArea(b) >= 0.9 * minOf(ob.area, b.area).toDouble()
+            }
+        }
+        var content: NavBounds? = null
+        for (o in optionNodes) {
+            val b = o.bounds?.takeIf { it.isValid } ?: continue
+            content = content?.let { NavBounds(minOf(it.left, b.left), minOf(it.top, b.top), maxOf(it.right, b.right), maxOf(it.bottom, b.bottom)) } ?: b
+        }
+        val cands = snap.nodes.filter { NavigationLabels.classify(it.text) != null && !overlapsOption(it) }.map {
             NavCandidate(
                 label = it.text, bounds = it.bounds, source = NavigationSource.ACCESSIBILITY, className = it.className,
                 isClickable = it.isClickable, isEnabled = it.isEnabled, enabledKnown = true, isVisible = it.isVisible
             )
         }
-        return NavScreenSnapshot(cands, snap.texts.filter { it.length <= 80 }, snap.screenWidth, snap.screenHeight)
+        return NavScreenSnapshot(cands, snap.texts.filter { it.length <= 80 }, snap.screenWidth, snap.screenHeight, content)
     }
 
     /**
      * @param stored hasil Stage 14 terakhir dari [NavigationStore] (boleh null / basi). Bila segar dan memiliki elemen
      * utama, jenisnya harus sama dengan hasil deteksi terbaru; selisih berarti halaman berubah -> NEEDS_REVIEW.
      */
-    fun locate(snap: UiScreenSnapshot, stored: NavigationDetectionResult?, nowMs: Long): NavGate {
+    fun locate(snap: UiScreenSnapshot, stored: NavigationDetectionResult?, nowMs: Long, question: ParsedQuestion? = null): NavGate {
         val age = nowMs - snap.timestamp
         if (age < 0 || age > cfg.maxSnapshotAgeMs) return NavGate.Stop(UiInteractionStatus.FAILED, UiReason.SNAPSHOT_STALE)
-        val det = NavigationDetector.detect(toNavSnapshot(snap), nowMs, stored)
+        val det = NavigationDetector.detect(toNavSnapshot(snap, question), nowMs, stored)
         val el = det.primaryNavigation
         when (det.detectionStatus) {
             NavigationDetectionStatus.FOUND -> Unit
