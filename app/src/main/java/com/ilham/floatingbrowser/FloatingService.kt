@@ -40,6 +40,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -93,6 +94,10 @@ class FloatingService : Service() {
     private var pendingCaptureRect: RectF? = null
     private val ocrExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var ocrGeneration = 0
+    // Stage 11: orkestrator OCR (primer) -> Accessibility (fallback). Dimiliki service ini; dibatalkan lewat invalidateOcr().
+    private var hybrid: HybridExtractionController? = null
+    // Generation permintaan hybrid yang sedang berjalan; hasil dari generation lain dibuang.
+    private var hybridGeneration = -1
 
     // File Manager. Posisi dan ukuran diingat selama service hidup; folder selalu mulai dari root.
     private var fileManager: FileManagerWindow? = null
@@ -112,6 +117,7 @@ class FloatingService : Service() {
         // Izin URI sisa Tahap 6/6.5 (pemilih sistem dan pemilih folder) tidak dipakai lagi.
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
         bubbleStore.registerChangeListener(bubbleConfigListener)
+        hybrid = HybridExtractionController(this, mainHandler, ::runPrimaryOcr, hybridListener)
         bubbleHidden = false
         isRunning = true
         stateListener?.invoke()
@@ -203,6 +209,7 @@ class FloatingService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         removeModeMenu()
         invalidateOcr()
+        hybrid?.release(); hybrid = null
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
         closePointerOverlay()
@@ -669,7 +676,15 @@ class FloatingService : Service() {
         val grabber = screenGrabber ?: ScreenGrabber(this, windowManager, mainHandler) { onProjectionEnded() }
             .also { screenGrabber = it }
         if (!grabber.start(code, data)) {
+            val failedRect = pendingCaptureRect
             pendingCaptureRect = null
+            // Stage 11: inisialisasi MediaProjection gagal -> pakai Accessibility untuk area yang sama,
+            // tanpa meminta izin Screen Capture lagi (selama Accessibility Service diaktifkan).
+            if (failedRect != null && activeMode == Mode.POINTER && AccessibilityReaderService.isEnabled(this)) {
+                Log.w(TAG, "MediaProjection gagal dimulai; memakai fallback Accessibility")
+                beginCapture(failedRect)
+                return
+            }
             Toast.makeText(this, "Sesi Screen Capture gagal dimulai. Tekan ✓ untuk meminta izin ulang.", Toast.LENGTH_LONG).show()
             if (activeMode == Mode.POINTER && pointerOverlay == null) showPointerOverlay(savedSelection)
             return
@@ -717,60 +732,105 @@ class FloatingService : Service() {
     }
 
     private fun beginCapture(screenRect: RectF) {
-        val grabber = screenGrabber ?: return
+        val grabber = screenGrabber
         // Overlay dilepas dulu agar tidak ikut tertangkap, lalu beri waktu frame baru dirender.
         closePointerOverlay()
         bubble?.visibility = View.GONE
-        if (!grabber.prepareForCapture()) {
-            failAndRetry("Gagal menyiapkan pengambilan layar. Coba lagi.")
-            return
-        }
-        invalidateOcr()
+        // Tanpa grabber aktif, atau capture tidak bisa disiapkan: primer dilewati, langsung ke Accessibility.
+        // Controller yang menangani kasus Accessibility mati/tidak terhubung (pesan gagal + Pointer kembali).
+        val usePrimary = grabber != null && grabber.isActive && grabber.prepareForCapture()
+        if (!usePrimary) Log.w(TAG, "Primer capture tidak tersedia; langsung ke Accessibility")
+        invalidateOcr() // juga membatalkan sesi hybrid sebelumnya
         val generation = ocrGeneration
         Toast.makeText(this, "Membaca teks…", Toast.LENGTH_SHORT).show()
         mainHandler.postDelayed({
             if (generation != ocrGeneration || !isRunning || activeMode != Mode.POINTER) return@postDelayed
-            runCaptureOcr(grabber, screenRect, generation)
+            val controller = hybrid
+            if (controller == null) { failAndRetry("Pembaca teks tidak siap. Coba lagi."); return@postDelayed }
+            hybridGeneration = generation
+            if (!controller.start(screenRect, usePrimary)) {
+                failAndRetry("Pembacaan sebelumnya masih berjalan. Coba lagi sebentar lagi.")
+            }
         }, OVERLAY_SETTLE_MS)
     }
 
-    /** Ambil satu frame, crop, OCR. Semua kerja berat di luar main thread; bitmap selalu dilepas. */
-    private fun runCaptureOcr(grabber: ScreenGrabber, rect: RectF, generation: Int) {
-        ocrExecutor.execute {
-            var bitmap: Bitmap? = null
-            try {
-                val cropped = grabber.grabCrop(rect)
-                bitmap = cropped
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                recognizer.process(InputImage.fromBitmap(cropped, 0))
-                    .addOnSuccessListener { result ->
-                        val text = result.textBlocks.joinToString("\n\n") { block ->
-                            block.lines.joinToString("\n") { line -> line.text }
-                        }.trim()
-                        if (generation != ocrGeneration || !isRunning) return@addOnSuccessListener
-                        if (text.isBlank()) {
-                            failAndRetry("Tidak ada teks terbaca di area itu. Atur ulang area lalu tekan ✓.")
-                        } else {
-                            sendToAiMode(text)
+    /**
+     * Mesin primer untuk HybridExtractionController: capture + crop + ML Kit OCR. Kerja berat di ocrExecutor;
+     * bitmap selalu dilepas. Melapor tepat satu kali lewat [done] (controller yang menangani hasil basi/timeout).
+     * Teks kosong dilaporkan sebagai Text("") sehingga controller menilainya tidak memadai dan menjalankan fallback.
+     */
+    private fun runPrimaryOcr(
+        rect: RectF,
+        hybridSession: HybridExtractionController.Session,
+        done: (HybridExtractionController.PrimaryOutcome) -> Unit
+    ) {
+        val grabber = screenGrabber
+        if (grabber == null || !grabber.isActive) {
+            done(HybridExtractionController.PrimaryOutcome.Unusable("no_projection"))
+            return
+        }
+        try {
+            ocrExecutor.execute {
+                if (hybridSession.cancelled) return@execute
+                var bitmap: Bitmap? = null
+                try {
+                    val cropped = grabber.grabCrop(rect)
+                    bitmap = cropped
+                    if (FrameQuality.isUniform(cropped)) {
+                        // Frame hitam/seragam (mis. konten FLAG_SECURE atau area kosong): OCR tidak ada gunanya.
+                        cropped.recycle(); bitmap = null
+                        done(HybridExtractionController.PrimaryOutcome.Unusable("uniform_frame"))
+                        return@execute
+                    }
+                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    recognizer.process(InputImage.fromBitmap(cropped, 0))
+                        .addOnSuccessListener { result ->
+                            val text = result.textBlocks.joinToString("\n\n") { block ->
+                                block.lines.joinToString("\n") { line -> line.text }
+                            }.trim()
+                            done(HybridExtractionController.PrimaryOutcome.Text(text))
                         }
-                    }
-                    .addOnFailureListener { error ->
-                        Log.e(TAG, "ML Kit OCR gagal", error)
-                        if (generation != ocrGeneration || !isRunning) return@addOnFailureListener
-                        failAndRetry("OCR gagal membaca gambar. Coba lagi.")
-                    }
-                    .addOnCompleteListener {
-                        bitmap?.recycle(); bitmap = null
-                        recognizer.close()
-                    }
-            } catch (error: Exception) {
-                bitmap?.recycle()
-                Log.e(TAG, "Capture/crop gagal", error)
-                mainHandler.post {
-                    if (generation != ocrGeneration || !isRunning) return@post
-                    failAndRetry("Gagal mengambil atau memotong layar. Coba lagi.")
+                        .addOnFailureListener { error ->
+                            Log.e(TAG, "ML Kit OCR gagal", error)
+                            done(HybridExtractionController.PrimaryOutcome.Unusable("ocr_error"))
+                        }
+                        .addOnCompleteListener {
+                            bitmap?.recycle(); bitmap = null
+                            recognizer.close()
+                        }
+                } catch (error: Exception) {
+                    bitmap?.recycle()
+                    Log.e(TAG, "Capture/crop gagal", error)
+                    done(HybridExtractionController.PrimaryOutcome.Unusable("capture_error"))
                 }
             }
+        } catch (e: RejectedExecutionException) {
+            done(HybridExtractionController.PrimaryOutcome.Unusable("executor_rejected"))
+        }
+    }
+
+    /** Hasil akhir hybrid (main thread, tepat satu kali per permintaan). Dijaga generation agar hasil basi tidak terkirim. */
+    private val hybridListener = object : HybridExtractionController.Listener {
+        private fun stale() = hybridGeneration != ocrGeneration || !isRunning || activeMode != Mode.POINTER
+
+        override fun onSuccess(text: String, source: HybridExtractionController.Source) {
+            if (stale()) return
+            Log.i(TAG, "Hybrid berhasil via $source (${text.length} karakter)")
+            sendToAiMode(text)
+        }
+
+        override fun onFailure(reason: HybridExtractionController.Failure) {
+            if (stale()) return
+            failAndRetry(when (reason) {
+                HybridExtractionController.Failure.NOTHING_READABLE ->
+                    "Tidak ada teks terbaca di area itu (OCR dan Accessibility). Atur ulang area lalu tekan ✓."
+                HybridExtractionController.Failure.NOTHING_READABLE_A11Y_OFF ->
+                    "OCR tidak menemukan teks. Aktifkan Accessibility Service Floating Browser di Pengaturan Aksesibilitas sebagai cadangan, atau atur ulang area lalu tekan ✓."
+                HybridExtractionController.Failure.A11Y_NOT_CONNECTED ->
+                    "Accessibility Service belum terhubung. Nonaktifkan lalu aktifkan lagi di Pengaturan Aksesibilitas, atau atur ulang area lalu tekan ✓."
+                HybridExtractionController.Failure.A11Y_TIMEOUT ->
+                    "Pembacaan Accessibility terlalu lama. Atur ulang area lalu tekan ✓."
+            })
         }
     }
 
@@ -783,6 +843,7 @@ class FloatingService : Service() {
 
     private fun invalidateOcr() {
         ocrGeneration++
+        hybrid?.cancel()
         mainHandler.removeCallbacks(aiCheckRunnable)
     }
 
