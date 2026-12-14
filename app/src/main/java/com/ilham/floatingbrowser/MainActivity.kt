@@ -3,6 +3,7 @@ package com.ilham.floatingbrowser
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -41,8 +42,6 @@ class MainActivity : Activity() {
     /** True bila MainActivity ditutup sebelum tampil karena belum ada sesi password. */
     private var blocked = false
     private var awaitingGate = false
-
-    /** Stage 11.1: dialog Accessibility yang sedang tampil, dan penanda pengguna sedang di pengaturan Accessibility. */
     private var a11yDialog: AlertDialog? = null
     private var awaitingA11ySettings = false
 
@@ -211,7 +210,7 @@ class MainActivity : Activity() {
         // Stage 11.1: kembali dari pengaturan Accessibility -> status diperiksa ulang.
         if (awaitingA11ySettings) {
             awaitingA11ySettings = false
-            if (!AccessibilityReaderService.isEnabled(this)) {
+            if (!isA11yServiceEnabled()) {
                 Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
             }
         }
@@ -245,8 +244,10 @@ class MainActivity : Activity() {
             return
         }
 
-        // Stage 11.1: tawarkan Accessibility sekali (kecuali sudah aktif atau pengguna pernah memilih NANTI).
-        if (!AccessibilityReaderService.isEnabled(this) && !a11yPromptDismissed()) {
+        // Stage 11.1: dialog Accessibility sekali (kecuali sudah aktif atau pernah memilih NANTI).
+        if (!isA11yServiceEnabled() && !getSharedPreferences(A11Y_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_A11Y_PROMPT_DISMISSED, false)
+        ) {
             showAccessibilityDialog()
             return
         }
@@ -276,34 +277,47 @@ class MainActivity : Activity() {
         requestScreenCapture()
     }
 
-    private fun a11yPrefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    /** Status nyata dari pengaturan sistem, tidak bergantung pada kelas service. */
+    private fun isA11yServiceEnabled(): Boolean {
+        if (Settings.Secure.getInt(
+                contentResolver,
+                Settings.Secure.ACCESSIBILITY_ENABLED,
+                0
+            ) != 1
+        ) return false
 
-    private fun a11yPromptDismissed(): Boolean = a11yPrefs().getBoolean(KEY_A11Y_PROMPT_DISMISSED, false)
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
 
-    /** BUKA PENGATURAN -> halaman Accessibility Android; NANTI -> tidak ditanya lagi dan START dilanjutkan. */
+        val me = ComponentName(this, AccessibilityReaderService::class.java)
+        return enabled.split(':').any {
+            ComponentName.unflattenFromString(it) == me
+        }
+    }
+
     private fun showAccessibilityDialog() {
         if (a11yDialog?.isShowing == true) return
         a11yDialog = AlertDialog.Builder(this)
             .setTitle(R.string.s11_a11y_dialog_title)
             .setMessage(R.string.s11_a11y_open_settings)
-            .setCancelable(true)
-            .setPositiveButton(R.string.s11_a11y_btn_open) { _, _ -> openAccessibilitySettings() }
+            .setPositiveButton(R.string.s11_a11y_btn_open) { _, _ ->
+                try {
+                    awaitingA11ySettings = true
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (e: RuntimeException) {
+                    awaitingA11ySettings = false
+                    Toast.makeText(this, R.string.s11_a11y_settings_failed, Toast.LENGTH_LONG).show()
+                }
+            }
             .setNegativeButton(R.string.s11_a11y_btn_later) { _, _ ->
-                a11yPrefs().edit().putBoolean(KEY_A11Y_PROMPT_DISMISSED, true).apply()
+                getSharedPreferences(A11Y_PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_A11Y_PROMPT_DISMISSED, true).apply()
                 onActivateClicked()
             }
             .create()
         a11yDialog?.show()
-    }
-
-    private fun openAccessibilitySettings() {
-        try {
-            awaitingA11ySettings = true
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (e: RuntimeException) {
-            awaitingA11ySettings = false
-            Toast.makeText(this, R.string.s11_a11y_settings_failed, Toast.LENGTH_LONG).show()
-        }
     }
 
     /** Izin Screen Capture diminta SEKALI di awal aktivasi lewat dialog resmi Android. */
@@ -426,7 +440,7 @@ class MainActivity : Activity() {
         const val REQUEST_STORAGE = 1002
         const val REQUEST_PROJECTION = 1003
         const val START_CHECK_MS = 1500L
-        const val PREFS_NAME = "floating_browser_prefs"
+        const val A11Y_PREFS = "floating_browser_prefs"
         const val KEY_A11Y_PROMPT_DISMISSED = "a11y_prompt_dismissed"
     }
 }

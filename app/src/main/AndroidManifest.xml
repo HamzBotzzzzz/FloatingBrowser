@@ -89,9 +89,8 @@
             android:foregroundServiceType="mediaProjection" />
 
         <!--
-            Stage 11.1: Accessibility Service (fallback pembacaan teks layar).
-            Wajib: exported=true, intent-filter AccessibilityService, permission BIND_ACCESSIBILITY_SERVICE,
-            dan meta-data android.accessibilityservice; tanpa ini tidak muncul di Settings > Accessibility.
+            Stage 11.1: Accessibility Service. Wajib exported=true + BIND_ACCESSIBILITY_SERVICE +
+            intent-filter AccessibilityService + meta-data, kalau tidak tidak muncul di Settings > Accessibility.
         -->
         <service
             android:name=".AccessibilityReaderService"

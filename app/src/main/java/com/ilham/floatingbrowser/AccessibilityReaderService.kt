@@ -3,57 +3,262 @@ package com.ilham.floatingbrowser
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
 import android.provider.Settings
-import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * Stage 11.1: service Accessibility untuk fallback pembacaan teks layar.
- * Hanya kerangka terdaftar: belum memproses event apa pun.
+ * Stage 11 (fallback engine): AccessibilityService yang hanya membaca pohon UI SAAT DIMINTA.
+ *
+ * Tidak ada pengumpulan terus-menerus: [onAccessibilityEvent] sengaja kosong dan tidak ada data yang
+ * disimpan atau dikirim. Pembacaan hanya terjadi lewat [readRegion], yang dipanggil
+ * HybridExtractionController setelah pengguna menekan ✓ di Pointer Mode dan mesin utama (OCR) tidak cukup.
+ *
+ * Service ini TIDAK memakai API screenshot Aksesibilitas (canTakeScreenshot tidak dideklarasikan) dan
+ * tidak mencoba menembus FLAG_SECURE; ia hanya membaca apa yang disediakan aplikasi target lewat
+ * AccessibilityNodeInfo.
  */
 class AccessibilityReaderService : AccessibilityService() {
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        connected = true
+    sealed class ReadResult {
+        /** Ada teks di dalam region. */
+        class Text(val text: String) : ReadResult()
+        /** Jendela terbaca, tetapi tidak ada teks di region (aplikasi tidak mengeksposnya). */
+        object Empty : ReadResult()
+        /** Tidak ada jendela aplikasi yang dapat dibaca. */
+        object Unavailable : ReadResult()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        // Konfigurasi (termasuk canRetrieveWindowContent) berasal dari res/xml/s11_accessibility_config.xml.
+        // canRetrieveWindowContent TIDAK bisa di-set lewat kode (properti read-only), jadi jangan buat
+        // AccessibilityServiceInfo baru di sini: itu juga akan menimpa konfigurasi XML.
+        instance = this
+    }
 
-    override fun onInterrupt() = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Sengaja kosong: tidak ada pengumpulan pasif.
+    }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
-        connected = false
+    override fun onInterrupt() {
+        // Tidak ada umpan balik yang berjalan.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        connected = false
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
+    /**
+     * Baca teks di [region] (koordinat layar fisik). Dipanggil dari background thread.
+     * Jendela aplikasi (TYPE_APPLICATION) dibaca dari yang paling atas; jendela milik Floating Browser
+     * dilewati. Jendela di bawah tidak dibaca bila jendela di atasnya sudah memuat seluruh region
+     * (mis. dialog), supaya teks yang tertutup tidak ikut.
+     */
+    fun readRegion(region: Rect): ReadResult {
+        val extractor = AccessibilityTextExtractor(packageName, region)
+        var rootsRead = 0
+
+        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
+        try {
+            val candidates = windowList
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            var covered = false
+            for (window in candidates) {
+                if (covered) break
+                val windowBounds = Rect()
+                window.getBoundsInScreen(windowBounds)
+                if (!Rect.intersects(windowBounds, region)) continue
+                val root: AccessibilityNodeInfo = window.root ?: continue
+                try {
+                    if (root.packageName?.toString() == packageName) continue
+                    extractor.addRoot(root)
+                    rootsRead++
+                    if (windowBounds.contains(region)) covered = true
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        } finally {
+            for (w in windowList) recycleWindow(w)
+        }
+
+        // Cadangan bila daftar jendela tidak tersedia pada perangkat ini.
+        if (rootsRead == 0) {
+            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
+            if (root != null) {
+                try {
+                    if (root.packageName?.toString() != packageName) {
+                        extractor.addRoot(root)
+                        rootsRead++
+                    }
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        }
+
+        if (rootsRead == 0) return ReadResult.Unavailable
+        val text = extractor.result()
+        return if (text.isBlank()) ReadResult.Empty else ReadResult.Text(text)
+    }
+
+    /**
+     * Stage 14: baca kandidat elemen navigasi dari seluruh layar. Dipanggil dari background thread oleh
+     * NavigationDetectionController. HANYA MEMBACA (tanpa klik). Aturan jendela sama seperti [readRegion]:
+     * jendela aplikasi dari yang paling atas, jendela Floating Browser dilewati, jendela di bawah tidak dibaca
+     * bila jendela di atasnya menutupi seluruh layar (mis. dialog layar penuh).
+     */
+    fun readNavigation(screenWidth: Int, screenHeight: Int): NavigationRead {
+        val walker = AccessibilityNavigationWalker(packageName)
+        val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
+        var rootsRead = 0
+
+        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
+        try {
+            val candidates = windowList
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            for (window in candidates) {
+                val windowBounds = Rect()
+                window.getBoundsInScreen(windowBounds)
+                if (!Rect.intersects(windowBounds, screen)) continue
+                val root: AccessibilityNodeInfo = window.root ?: continue
+                try {
+                    if (root.packageName?.toString() == packageName) continue
+                    walker.addRoot(root)
+                    rootsRead++
+                } finally {
+                    recycleNode(root)
+                }
+                if (windowBounds.contains(screen)) break
+            }
+        } finally {
+            for (w in windowList) recycleWindow(w)
+        }
+
+        if (rootsRead == 0) {
+            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
+            if (root != null) {
+                try {
+                    if (root.packageName?.toString() != packageName) {
+                        walker.addRoot(root)
+                        rootsRead++
+                    }
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        }
+
+        if (rootsRead == 0) return NavigationRead.Unavailable
+        return NavigationRead.Snapshot(NavScreenSnapshot(walker.candidates, walker.screenTexts, screenWidth, screenHeight))
+    }
+
+    /**
+     * Stage 16: telusuri jendela aplikasi (aturan sama seperti [readNavigation]) dan panggil [action] untuk tiap root.
+     * Jendela milik Floating Browser dilewati. Mengembalikan jumlah root yang dibaca.
+     */
+    private fun forEachAppRoot(screen: Rect, action: (AccessibilityNodeInfo) -> Unit): Int {
+        var rootsRead = 0
+        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
+        try {
+            val candidates = windowList
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+            for (window in candidates) {
+                val windowBounds = Rect()
+                window.getBoundsInScreen(windowBounds)
+                if (!Rect.intersects(windowBounds, screen)) continue
+                val root: AccessibilityNodeInfo = window.root ?: continue
+                try {
+                    if (root.packageName?.toString() == packageName) continue
+                    action(root)
+                    rootsRead++
+                } finally {
+                    recycleNode(root)
+                }
+                if (windowBounds.contains(screen)) break
+            }
+        } finally {
+            for (w in windowList) recycleWindow(w)
+        }
+        if (rootsRead == 0) {
+            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
+            if (root != null) {
+                try {
+                    if (root.packageName?.toString() != packageName) {
+                        action(root)
+                        rootsRead++
+                    }
+                } finally {
+                    recycleNode(root)
+                }
+            }
+        }
+        return rootsRead
+    }
+
+    /**
+     * Stage 16: baca ulang layar (node interaktif berlabel + teks). HANYA MEMBACA. Dipanggil dari background thread
+     * oleh UiActionController tepat sebelum dan sesudah setiap aksi.
+     */
+    fun readUiScreen(screenWidth: Int, screenHeight: Int): UiScreenRead {
+        val walker = AccessibilityUiWalker(packageName)
+        val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
+        val roots = forEachAppRoot(screen) { walker.addRoot(it) }
+        if (roots == 0) return UiScreenRead.Unavailable(false)
+        return UiScreenRead.Snapshot(UiScreenSnapshot(walker.nodes, walker.texts, screenWidth, screenHeight, System.currentTimeMillis(), walker.textNodes))
+    }
+
+    /**
+     * Stage 16: kirim SATU ACTION_CLICK ke node yang ditemukan ULANG (label + bounds) pada pohon terbaru.
+     * Tidak memakai gestur koordinat. Dipanggil dari background thread.
+     */
+    fun clickUiTarget(target: ClickTarget, screenWidth: Int, screenHeight: Int): ClickOutcome {
+        val clicker = AccessibilityUiClicker(packageName, target)
+        val screen = Rect(0, 0, screenWidth.coerceAtLeast(1), screenHeight.coerceAtLeast(1))
+        val roots = forEachAppRoot(screen) { clicker.addRoot(it) }
+        if (roots == 0) return ClickOutcome.SERVICE_UNAVAILABLE
+        return clicker.perform()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleNode(node: AccessibilityNodeInfo) {
+        try { node.recycle() } catch (_: RuntimeException) { }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleWindow(window: AccessibilityWindowInfo) {
+        try { window.recycle() } catch (_: RuntimeException) { }
+    }
+
     companion object {
+        /** Terisi selama service terhubung ke sistem; dikosongkan saat unbind/destroy. */
         @Volatile
-        var connected = false
+        var instance: AccessibilityReaderService? = null
             private set
 
-        /** Status sebenarnya dari pengaturan sistem (berlaku walau proses baru dimulai). */
+        /** True bila pengguna sudah mengaktifkan service ini di Pengaturan Aksesibilitas. */
         fun isEnabled(context: Context): Boolean {
-            if (connected) return true
-            val enabled = Settings.Secure.getString(
-                context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: return false
-            if (Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) {
-                return false
-            }
-            val me = ComponentName(context, AccessibilityReaderService::class.java)
-            val splitter = TextUtils.SimpleStringSplitter(':')
-            splitter.setString(enabled)
-            while (splitter.hasNext()) {
-                val c = ComponentName.unflattenFromString(splitter.next())
-                if (c == me) return true
-            }
-            return false
+            val resolver = context.contentResolver
+            if (Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) return false
+            val list = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            val expected = ComponentName(context, AccessibilityReaderService::class.java)
+            return list.split(':').any { ComponentName.unflattenFromString(it) == expected }
         }
+
+        /** Aktif di pengaturan DAN sudah terhubung, sehingga siap dipakai sekarang. */
+        fun isReady(context: Context): Boolean = isEnabled(context) && instance != null
     }
 }
