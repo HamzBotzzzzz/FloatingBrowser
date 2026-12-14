@@ -39,6 +39,13 @@ class MainActivity : Activity() {
     /** True bila MainActivity ditutup sebelum tampil karena belum ada sesi password. */
     private var blocked = false
     private var awaitingGate = false
+    private var flowActive = false
+    private var projCode = 0
+    private var projData: Intent? = null
+    private var askedStorage = false
+    private var askedNotif = false
+    private var askedA11y = false
+    private var awaitingSettings = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,6 +208,7 @@ class MainActivity : Activity() {
         updateUi()
         // Status izin diperiksa ulang setiap kembali dari pengaturan.
         updateStorageUi()
+        if (awaitingSettings) { awaitingSettings = false; continueFlow() }
     }
 
     override fun onStop() {
@@ -240,18 +248,52 @@ class MainActivity : Activity() {
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                REQUEST_NOTIFICATIONS
-            )
-            return
-        }
+        flowActive = true
+        projData = null
+        askedStorage = false; askedNotif = false; askedA11y = false
+        continueFlow()
+    }
 
-        requestScreenCapture()
+    private fun continueFlow() {
+        if (!flowActive) return
+        if (!AuthSession.isValid) { flowActive = false; return }
+        when {
+            projData == null -> requestScreenCapture()
+            !StorageAccess.hasAccess(this) && !askedStorage -> {
+                askedStorage = true
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (StorageAccess.openSettings(this)) awaitingSettings = true
+                    else { Toast.makeText(this, R.string.toast_settings_failed, Toast.LENGTH_LONG).show(); continueFlow() }
+                } else {
+                    requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), REQUEST_STORAGE)
+                }
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotif &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> {
+                askedNotif = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            }
+            !AccessibilityReaderService.isEnabled(this) && !askedA11y -> {
+                askedA11y = true
+                Toast.makeText(this, "Aktifkan Floating Browser di Aksesibilitas, lalu kembali ke aplikasi.", Toast.LENGTH_LONG).show()
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    awaitingSettings = true
+                } catch (e: RuntimeException) { continueFlow() }
+            }
+            !AccessibilityReaderService.isEnabled(this) -> {
+                flowActive = false
+                Toast.makeText(this, "Aksesibilitas belum aktif, START dibatalkan.", Toast.LENGTH_LONG).show()
+                updateUi()
+            }
+            else -> {
+                val data = projData
+                val code = projCode
+                flowActive = false
+                projData = null
+                if (data != null) startFloatingService(code, data)
+            }
+        }
     }
 
     /** Izin Screen Capture diminta SEKALI di awal aktivasi lewat dialog resmi Android. */
@@ -270,8 +312,9 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_PROJECTION) return
         if (resultCode == RESULT_OK && data != null && AuthSession.isValid) {
-            startFloatingService(resultCode, data)
+            projCode = resultCode; projData = data; continueFlow()
         } else {
+            flowActive = false
             // Izin ditolak: Pointer Mode tidak boleh berjalan. Tombol Aktifkan tetap tersedia untuk mencoba lagi.
             Toast.makeText(this, R.string.s92_toast_capture_denied, Toast.LENGTH_LONG).show()
             updateUi()
@@ -286,6 +329,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_STORAGE) {
             updateStorageUi()
+            continueFlow()
             return
         }
         if (requestCode != REQUEST_NOTIFICATIONS) return
@@ -295,7 +339,7 @@ class MainActivity : Activity() {
             // Bubble tetap bisa jalan tanpa notifikasi; hanya aksi "Matikan" di notifikasi yang tidak terlihat.
             Toast.makeText(this, R.string.toast_no_notification, Toast.LENGTH_LONG).show()
         }
-        if (AuthSession.isValid) requestScreenCapture()
+        continueFlow()
     }
 
     /** Hanya dipanggil dari tombol: halaman pengaturan tidak pernah dibuka otomatis. */
