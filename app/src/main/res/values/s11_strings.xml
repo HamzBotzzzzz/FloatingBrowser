@@ -1,19 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Stage 11A: status akses Guest (Supabase) -->
-    <string name="s11_guest_loading">Akun Guest: memverifikasi ke server…</string>
-    <string name="s11_guest_ready">Akun Guest: tier %1$s · akses %2$s · sesi %3$s</string>
-    <string name="s11_access_on">aktif</string>
-    <string name="s11_access_off">belum aktif</string>
-    <string name="s11_guest_err_no_internet">Akun Guest: tidak ada koneksi internet. Akses belum diverifikasi.</string>
-    <string name="s11_guest_err_timeout">Akun Guest: koneksi ke server terlalu lama. Akses belum diverifikasi.</string>
-    <string name="s11_guest_err_signin">Akun Guest: gagal membuat sesi Guest. Akses belum diverifikasi.</string>
-    <string name="s11_guest_err_token">Akun Guest: sesi tidak valid. Akses belum diverifikasi.</string>
-    <string name="s11_guest_err_server">Akun Guest: server bermasalah. Akses belum diverifikasi.</string>
-    <string name="s11_guest_err_response">Akun Guest: respons server tidak sesuai. Akses belum diverifikasi.</string>
-    <string name="s11_a11y_description">Floating Browser Accessibility Service - membaca konten layar untuk mode fallback</string>
     <string name="s11_a11y_service_label">Floating Browser Accessibility</string>
+    <string name="s11_a11y_description">Floating Browser Accessibility Service - membaca konten layar untuk mode fallback</string>
+    <string name="s11_a11y_dialog_title">Aktifkan Accessibility</string>
     <string name="s11_a11y_open_settings">Aktifkan Floating Browser di pengaturan Accessibility untuk mengaktifkan fallback pembacaan teks. Setelah aktif, kembali ke aplikasi.</string>
+    <string name="s11_a11y_btn_open">BUKA PENGATURAN</string>
+    <string name="s11_a11y_btn_later">NANTI</string>
     <string name="s11_a11y_required">Accessibility belum aktif. Tekan START lagi dan aktifkan Floating Browser Accessibility.</string>
     <string name="s11_a11y_settings_failed">Pengaturan Accessibility tidak dapat dibuka. Buka manual melalui Pengaturan Android.</string>
+    <string name="s11_access_on">aktif</string>
+    <string name="s11_access_off">belum aktif</string>
 </resources>

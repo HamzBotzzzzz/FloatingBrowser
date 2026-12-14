@@ -2,6 +2,8 @@ package com.ilham.floatingbrowser
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -39,6 +41,10 @@ class MainActivity : Activity() {
     /** True bila MainActivity ditutup sebelum tampil karena belum ada sesi password. */
     private var blocked = false
     private var awaitingGate = false
+
+    /** Stage 11.1: dialog Accessibility yang sedang tampil, dan penanda pengguna sedang di pengaturan Accessibility. */
+    private var a11yDialog: AlertDialog? = null
+    private var awaitingA11ySettings = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,6 +207,14 @@ class MainActivity : Activity() {
         updateUi()
         // Status izin diperiksa ulang setiap kembali dari pengaturan.
         updateStorageUi()
+
+        // Stage 11.1: kembali dari pengaturan Accessibility -> status diperiksa ulang.
+        if (awaitingA11ySettings) {
+            awaitingA11ySettings = false
+            if (!AccessibilityReaderService.isEnabled(this)) {
+                Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onStop() {
@@ -210,6 +224,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        a11yDialog?.dismiss()
+        a11yDialog = null
         // Aplikasi benar-benar ditutup tanpa service aktif: sesi berakhir, buka berikutnya minta password.
         // Bila service masih aktif (hanya bubble), sesi tetap berlaku.
         if (isFinishing && !FloatingService.isRunning) AuthSession.reset()
@@ -226,6 +242,12 @@ class MainActivity : Activity() {
                 Intent(this, PasswordActivity::class.java)
                     .putExtra(PasswordActivity.EXTRA_RETURN, true)
             )
+            return
+        }
+
+        // Stage 11.1: tawarkan Accessibility sekali (kecuali sudah aktif atau pengguna pernah memilih NANTI).
+        if (!AccessibilityReaderService.isEnabled(this) && !a11yPromptDismissed()) {
+            showAccessibilityDialog()
             return
         }
 
@@ -252,6 +274,36 @@ class MainActivity : Activity() {
         }
 
         requestScreenCapture()
+    }
+
+    private fun a11yPrefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun a11yPromptDismissed(): Boolean = a11yPrefs().getBoolean(KEY_A11Y_PROMPT_DISMISSED, false)
+
+    /** BUKA PENGATURAN -> halaman Accessibility Android; NANTI -> tidak ditanya lagi dan START dilanjutkan. */
+    private fun showAccessibilityDialog() {
+        if (a11yDialog?.isShowing == true) return
+        a11yDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.s11_a11y_dialog_title)
+            .setMessage(R.string.s11_a11y_open_settings)
+            .setCancelable(true)
+            .setPositiveButton(R.string.s11_a11y_btn_open) { _, _ -> openAccessibilitySettings() }
+            .setNegativeButton(R.string.s11_a11y_btn_later) { _, _ ->
+                a11yPrefs().edit().putBoolean(KEY_A11Y_PROMPT_DISMISSED, true).apply()
+                onActivateClicked()
+            }
+            .create()
+        a11yDialog?.show()
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            awaitingA11ySettings = true
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: RuntimeException) {
+            awaitingA11ySettings = false
+            Toast.makeText(this, R.string.s11_a11y_settings_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Izin Screen Capture diminta SEKALI di awal aktivasi lewat dialog resmi Android. */
@@ -374,5 +426,7 @@ class MainActivity : Activity() {
         const val REQUEST_STORAGE = 1002
         const val REQUEST_PROJECTION = 1003
         const val START_CHECK_MS = 1500L
+        const val PREFS_NAME = "floating_browser_prefs"
+        const val KEY_A11Y_PROMPT_DISMISSED = "a11y_prompt_dismissed"
     }
 }
