@@ -348,7 +348,8 @@ class FloatingService : Service() {
         pendingCaptureRect = null; savedSelection = null
         closePointerOverlay()
         activeMode = Mode.BROWSER
-        openBrowser()
+        // Stage 11.1: dibuka manual dari menu = Normal Browser Mode (address bar & form aktif).
+        openBrowser(aiReadOnly = false)
     }
 
     /** Pointer Mode: overlay langsung tampil. Sesi MediaProjection sudah disiapkan saat aktivasi. */
@@ -370,7 +371,11 @@ class FloatingService : Service() {
         revealBubble()
     }
 
-    private fun openBrowser() {
+    /**
+     * [aiReadOnly] ditetapkan EKSPLISIT oleh setiap pemanggil (Stage 11.1) supaya mode lama tidak
+     * terbawa: false = Normal Browser Mode, true = AI View Mode (hanya baca, window tak pernah fokus).
+     */
+    private fun openBrowser(aiReadOnly: Boolean) {
         // File Manager yang sedang terbuka adalah jendela mandiri: tidak dibatalkan saat browser dibuka.
         val window = browserWindow ?: createBrowser()
         if (window == null) {
@@ -381,6 +386,7 @@ class FloatingService : Service() {
         try {
             activeMode = Mode.BROWSER
             bubble?.visibility = View.GONE
+            window.setAiReadOnlyMode(aiReadOnly)
             window.show()
         } catch (error: RuntimeException) {
             Log.e(TAG, "Browser window gagal ditampilkan", error)
@@ -571,6 +577,7 @@ class FloatingService : Service() {
     private fun recoverBrowser() {
         val window = browserWindow ?: return
         val wasVisible = window.visibility == View.VISIBLE
+        val wasAiReadOnly = window.aiReadOnlyMode // Stage 11.1: mode tidak boleh berubah karena renderer crash
         val now = SystemClock.elapsedRealtime()
         val repeated = now - lastRecoveryAt < RECOVERY_WINDOW_MS
         lastRecoveryAt = now
@@ -580,7 +587,7 @@ class FloatingService : Service() {
         Toast.makeText(this, R.string.toast_recovered, Toast.LENGTH_SHORT).show()
 
         if (wasVisible) {
-            openBrowser()
+            openBrowser(aiReadOnly = wasAiReadOnly)
         } else {
             revealBubble()
         }
@@ -623,7 +630,11 @@ class FloatingService : Service() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            // Stage 11.1: overlay seleksi tidak pernah mengambil window focus (muncul, drag, confirm).
+            // Sentuhan tetap diterima penuh (drag, handle, ✕/✓); hanya fokus/keyboard yang tidak dicuri.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -812,6 +823,9 @@ class FloatingService : Service() {
         try {
             activeMode = Mode.BROWSER
             bubble?.visibility = View.GONE
+            // Stage 11.1: hasil Pointer = AI View Mode. Diset SEBELUM navigate/show agar tidak ada
+            // celah sentuhan yang sempat membuat window fokusable.
+            window.setAiReadOnlyMode(true)
             window.navigate(url)
             window.show()
             savedSelection = null
@@ -819,6 +833,7 @@ class FloatingService : Service() {
             mainHandler.postDelayed(aiCheckRunnable, AI_CHECK_DELAY_MS)
         } catch (error: RuntimeException) {
             Log.e(TAG, "Google AI Mode gagal dibuka", error)
+            window.setAiReadOnlyMode(false)
             window.hide()
             failAndRetry("Google AI Mode gagal dibuka. Coba lagi.")
         }

@@ -2,7 +2,6 @@ package com.ilham.floatingbrowser
 
 import android.Manifest
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -14,22 +13,11 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import com.ilham.floatingbrowser.ads.AdsInitializer
-import com.ilham.floatingbrowser.ads.FreeSessionGuard
-import com.ilham.floatingbrowser.ads.RewardFlow
-import com.ilham.floatingbrowser.supabase.FailureKind
-import com.ilham.floatingbrowser.supabase.GuestAccess
-import com.ilham.floatingbrowser.supabase.LicenseActivation
-import com.ilham.floatingbrowser.supabase.LicenseCache
-import com.ilham.floatingbrowser.supabase.LicenseFailure
 
 class MainActivity : Activity() {
 
@@ -45,21 +33,12 @@ class MainActivity : Activity() {
     private lateinit var tileBrowser: View
     private lateinit var tilePointer: View
     private lateinit var permSummary: TextView
-    private lateinit var guestStatusText: TextView
-    private lateinit var premiumInput: EditText
-    private lateinit var premiumButton: Button
-    private lateinit var premiumMessage: TextView
-    private lateinit var rewardStatusText: TextView
 
     private val handler = Handler(Looper.getMainLooper())
 
     /** True bila MainActivity ditutup sebelum tampil karena belum ada sesi password. */
     private var blocked = false
     private var awaitingGate = false
-    /** START ditahan sampai pengguna mengaktifkan Accessibility Service lalu kembali. */
-    private var awaitingAccessibility = false
-    /** Stage 11C: hanya melanjutkan START (membuka izin/pengaturan) saat Activity benar-benar tampil. */
-    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,14 +66,6 @@ class MainActivity : Activity() {
         tileBrowser = findViewById(R.id.tile_browser)
         tilePointer = findViewById(R.id.tile_pointer)
         permSummary = findViewById(R.id.perm_summary)
-        guestStatusText = findViewById(R.id.guest_status_text)
-        premiumInput = findViewById(R.id.premium_key_input)
-        premiumButton = findViewById(R.id.btn_premium_activate)
-        premiumMessage = findViewById(R.id.premium_message_text)
-        rewardStatusText = findViewById(R.id.reward_status_text)
-
-        // Stage 11C: inisialisasi Google Mobile Ads SDK (thread latar).
-        AdsInitializer.init(this)
 
         showLogoIfAvailable()
         constrainContentWidth()
@@ -111,17 +82,6 @@ class MainActivity : Activity() {
             }
         }
         storageButton.setOnClickListener { onStorageClicked() }
-
-        // Stage 11B: aktivasi Premium Key (validasi sepenuhnya di server).
-        premiumButton.setOnClickListener { onPremiumActivateClicked() }
-        premiumInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                onPremiumActivateClicked()
-                true
-            } else {
-                false
-            }
-        }
 
         // Quick Access memakai fungsi mode yang sudah ada di FloatingService.
         tileBrowser.setOnClickListener { sendModeAction(FloatingService.ACTION_OPEN_BROWSER) }
@@ -214,22 +174,11 @@ class MainActivity : Activity() {
         super.onStart()
         if (blocked) return
         FloatingService.stateListener = ::updateUi
-        // Stage 11A: status Guest.
-        GuestAccess.listener = ::renderGuestStatus
-        renderGuestStatus(GuestAccess.state)
-        // Stage 11B: status aktivasi Premium.
-        LicenseActivation.listener = ::renderLicenseState
-        renderLicenseState(LicenseActivation.state)
-        // Stage 11C: status alur Rewarded Ad.
-        RewardFlow.listener = ::renderReward
-        renderReward(RewardFlow.state)
     }
 
     override fun onResume() {
         super.onResume()
         if (blocked) return
-        resumed = true
-        RewardFlow.attach(this)
 
         // Sesi hangus selagi aplikasi di background (mis. STOP dari notifikasi): minta password lagi.
         // Pindah aplikasi biasa atau kembali ke sini TIDAK mengubah sesi, jadi tidak meminta apa pun.
@@ -252,41 +201,10 @@ class MainActivity : Activity() {
         updateUi()
         // Status izin diperiksa ulang setiap kembali dari pengaturan.
         updateStorageUi()
-        // Stage 11A: Guest sign-in + access-status. Stage 11C: diperiksa ulang SETIAP aplikasi dibuka kembali
-        // (sesi gratis bisa sudah berakhir saat aplikasi ditutup; waktu ditentukan server).
-        GuestAccess.refresh(this)
-
-        // Kembali dari pengaturan Accessibility: lanjutkan START bila sudah diaktifkan.
-        if (awaitingAccessibility) {
-            awaitingAccessibility = false
-            if (AccessibilityReaderService.isEnabled(this)) {
-                continueActivationAfterAccessibility()
-            } else {
-                Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
-            }
-        }
-
-        // Stage 11C: START yang menunggu verifikasi (mis. aplikasi ditinggal saat iklan) dilanjutkan di sini.
-        consumeGrantIfReady()
-    }
-
-    override fun onPause() {
-        if (!blocked) {
-            resumed = false
-            RewardFlow.detach(this)
-        }
-        super.onPause()
     }
 
     override fun onStop() {
-        if (!blocked) {
-            RewardFlow.listener = null
-            RewardFlow.clearError()
-            FloatingService.stateListener = null
-            GuestAccess.listener = null
-            LicenseActivation.listener = null
-            LicenseActivation.clearMessage()
-        }
+        if (!blocked) FloatingService.stateListener = null
         super.onStop()
     }
 
@@ -300,37 +218,16 @@ class MainActivity : Activity() {
 
     private fun onActivateClicked() {
         if (FloatingService.isRunning) return
-        if (!ensurePasswordSession()) return
 
-        // Stage 11C: AKSES DIVALIDASI SERVER DULU (Premium / sesi gratis aktif / Rewarded Ad + SSV).
-        // Service tidak dijalankan sebelum RewardFlow melaporkan Granted (lihat consumeGrantIfReady()).
-        if (RewardFlow.isBusy) return
-        RewardFlow.begin(this)
-    }
-
-    /** Setelah STOP/OFF sesi sudah di-reset: aktivasi berikutnya wajib lewat password. */
-    private fun ensurePasswordSession(): Boolean {
-        if (AuthSession.isValid) return true
-        awaitingGate = true
-        startActivity(
-            Intent(this, PasswordActivity::class.java)
-                .putExtra(PasswordActivity.EXTRA_RETURN, true)
-        )
-        return false
-    }
-
-    /** Stage 11C: dipanggil tepat sekali setelah server mengonfirmasi akses (hasil Granted). */
-    private fun consumeGrantIfReady() {
-        if (blocked || !resumed) return
-        if (RewardFlow.state is RewardFlow.State.Granted && RewardFlow.takeGranted()) {
-            continueActivation()
+        // Setelah STOP/OFF sesi sudah di-reset: aktivasi berikutnya wajib lewat password.
+        if (!AuthSession.isValid) {
+            awaitingGate = true
+            startActivity(
+                Intent(this, PasswordActivity::class.java)
+                    .putExtra(PasswordActivity.EXTRA_RETURN, true)
+            )
+            return
         }
-    }
-
-    /** Urutan START yang sudah ada sejak Stage 11B (izin overlay -> Accessibility -> notifikasi -> capture). */
-    private fun continueActivation() {
-        if (FloatingService.isRunning) return
-        if (!ensurePasswordSession()) return
 
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, R.string.toast_need_overlay, Toast.LENGTH_LONG).show()
@@ -340,30 +237,6 @@ class MainActivity : Activity() {
                     Uri.parse("package:$packageName")
                 )
             )
-            return
-        }
-
-        // Hybrid Extraction membutuhkan Accessibility Node sebagai fallback ketika OCR tidak cukup.
-        // Pengguna tetap mengaktifkannya sendiri melalui halaman Settings Android.
-        if (!AccessibilityReaderService.isEnabled(this)) {
-            awaitingAccessibility = true
-            Toast.makeText(this, R.string.s11_a11y_open_settings, Toast.LENGTH_LONG).show()
-            try {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            } catch (e: RuntimeException) {
-                awaitingAccessibility = false
-                Toast.makeText(this, R.string.s11_a11y_settings_failed, Toast.LENGTH_LONG).show()
-            }
-            return
-        }
-
-        continueActivationAfterAccessibility()
-    }
-
-    /** Lanjutkan urutan permission setelah Accessibility sudah aktif. */
-    private fun continueActivationAfterAccessibility() {
-        if (!AccessibilityReaderService.isEnabled(this)) {
-            Toast.makeText(this, R.string.s11_a11y_required, Toast.LENGTH_LONG).show()
             return
         }
 
@@ -439,161 +312,6 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Stage 11A: hanya menampilkan hasil verifikasi server; gagal = tidak ada akses. */
-    private fun renderGuestStatus(state: GuestAccess.State) {
-        if (blocked) return
-        val base = when (state) {
-            is GuestAccess.State.Idle -> ""
-            is GuestAccess.State.Loading -> getString(R.string.s11_guest_loading)
-            is GuestAccess.State.Ready -> getString(
-                R.string.s11_guest_ready,
-                state.status.tier,
-                getString(if (state.status.accessGranted) R.string.s11_access_on else R.string.s11_access_off),
-                getString(if (state.status.sessionActive) R.string.s11_access_on else R.string.s11_access_off)
-            )
-            is GuestAccess.State.Failed -> getString(
-                when (state.kind) {
-                    FailureKind.NO_INTERNET -> R.string.s11_guest_err_no_internet
-                    FailureKind.TIMEOUT -> R.string.s11_guest_err_timeout
-                    FailureKind.SIGN_IN_FAILED -> R.string.s11_guest_err_signin
-                    FailureKind.INVALID_TOKEN -> R.string.s11_guest_err_token
-                    FailureKind.SERVER_ERROR -> R.string.s11_guest_err_server
-                    FailureKind.INVALID_RESPONSE -> R.string.s11_guest_err_response
-                }
-            )
-        }
-        guestStatusText.text = base + premiumExtraLine(state)
-    }
-
-    /** Stage 11B: baris tambahan dari data server; salinan lokal hanya informasi, bukan izin akses. */
-    private fun premiumExtraLine(state: GuestAccess.State): String {
-        return when (state) {
-            is GuestAccess.State.Ready ->
-                if (state.status.tier == "premium" && state.status.accessGranted) {
-                    "\n" + getString(
-                        R.string.s11b_status_premium,
-                        planLabel(state.status.plan),
-                        expiryLabel(state.status.expiresAt)
-                    )
-                } else ""
-            is GuestAccess.State.Failed -> {
-                val cached = try { LicenseCache(this).load() } catch (e: Exception) { null }
-                if (cached != null) "\n" + getString(R.string.s11b_cached_premium, planLabel(cached.plan)) else ""
-            }
-            else -> ""
-        }
-    }
-
-    private fun planLabel(plan: String?): String = when (plan) {
-        "30_days" -> getString(R.string.s11b_plan_30_days)
-        "90_days" -> getString(R.string.s11b_plan_90_days)
-        "365_days" -> getString(R.string.s11b_plan_365_days)
-        "lifetime" -> getString(R.string.s11b_plan_lifetime)
-        null, "" -> "-"
-        else -> plan.orEmpty()
-    }
-
-    private fun expiryLabel(expiresAt: String?): String =
-        if (expiresAt.isNullOrBlank()) getString(R.string.s11b_no_expiry)
-        else getString(R.string.s11b_until, expiresAt.take(10))
-
-    private fun onPremiumActivateClicked() {
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(premiumInput.windowToken, 0)
-        LicenseActivation.activate(this, premiumInput.text.toString())
-    }
-
-    private fun renderLicenseState(state: LicenseActivation.State) {
-        if (blocked) return
-        val loading = state is LicenseActivation.State.Loading
-        premiumButton.isEnabled = !loading
-        premiumInput.isEnabled = !loading
-        premiumButton.setText(if (loading) R.string.s11b_activating else R.string.s11b_activate)
-
-        val muted = getColor(R.color.s10_muted)
-        val normal = getColor(R.color.s10_text)
-        val error = getColor(R.color.s7_error)
-        when (state) {
-            is LicenseActivation.State.Idle -> premiumMessage.visibility = View.GONE
-            is LicenseActivation.State.Loading -> showPremiumMessage(getString(R.string.s11b_activating), muted)
-            is LicenseActivation.State.Success -> {
-                premiumInput.setText("")
-                showPremiumMessage(
-                    getString(R.string.s11b_ok, planLabel(state.plan), expiryLabel(state.expiresAt)),
-                    normal
-                )
-            }
-            is LicenseActivation.State.Failed -> showPremiumMessage(getString(failureText(state.reason)), error)
-        }
-    }
-
-    private fun showPremiumMessage(text: String, color: Int) {
-        premiumMessage.text = text
-        premiumMessage.setTextColor(color)
-        premiumMessage.visibility = View.VISIBLE
-    }
-
-    private fun failureText(reason: LicenseFailure): Int = when (reason) {
-        LicenseFailure.EMPTY_KEY -> R.string.s11b_err_empty
-        LicenseFailure.INVALID_FORMAT -> R.string.s11b_err_format
-        LicenseFailure.INVALID_KEY -> R.string.s11b_err_invalid
-        LicenseFailure.KEY_REVOKED -> R.string.s11b_err_revoked
-        LicenseFailure.KEY_EXPIRED -> R.string.s11b_err_expired
-        LicenseFailure.DEVICE_LIMIT -> R.string.s11b_err_device_limit
-        LicenseFailure.ALREADY_PREMIUM -> R.string.s11b_err_already_premium
-        LicenseFailure.RATE_LIMITED -> R.string.s11b_err_rate_limited
-        LicenseFailure.UNAUTHORIZED -> R.string.s11b_err_unauthorized
-        LicenseFailure.NO_INTERNET -> R.string.s11b_err_no_internet
-        LicenseFailure.TIMEOUT -> R.string.s11b_err_timeout
-        LicenseFailure.SERVER_ERROR -> R.string.s11b_err_server
-        LicenseFailure.INVALID_RESPONSE -> R.string.s11b_err_response
-    }
-
-    /** Stage 11C: menampilkan status alur Rewarded Ad (UI final = Stage 11D). */
-    private fun renderReward(state: RewardFlow.State) {
-        if (blocked) return
-        val muted = getColor(R.color.s10_muted)
-        val error = getColor(R.color.s7_error)
-        val (text, color) = when (state) {
-            is RewardFlow.State.Idle -> null to muted
-            is RewardFlow.State.CheckingAccess -> getString(R.string.s11c_checking_access) to muted
-            is RewardFlow.State.CreatingAttempt -> getString(R.string.s11c_creating_attempt) to muted
-            is RewardFlow.State.LoadingAd -> getString(R.string.s11c_loading_ad) to muted
-            is RewardFlow.State.ShowingAd -> getString(R.string.s11c_showing_ad) to muted
-            is RewardFlow.State.Verifying ->
-                getString(if (state.offline) R.string.s11c_verifying_offline else R.string.s11c_verifying) to muted
-            is RewardFlow.State.Granted -> getString(R.string.s11c_granted) to muted
-            is RewardFlow.State.Error -> getString(rewardErrorText(state.kind)) to error
-        }
-        if (text == null) {
-            rewardStatusText.visibility = View.GONE
-        } else {
-            rewardStatusText.text = text
-            rewardStatusText.setTextColor(color)
-            rewardStatusText.visibility = View.VISIBLE
-        }
-        updateUi()
-        consumeGrantIfReady()
-    }
-
-    private fun rewardErrorText(kind: RewardFlow.ErrorKind): Int = when (kind) {
-        RewardFlow.ErrorKind.NO_INTERNET -> R.string.s11c_err_no_internet
-        RewardFlow.ErrorKind.TIMEOUT -> R.string.s11c_err_timeout
-        RewardFlow.ErrorKind.SERVER -> R.string.s11c_err_server
-        RewardFlow.ErrorKind.RATE_LIMITED -> R.string.s11c_err_rate_limited
-        RewardFlow.ErrorKind.UNAUTHORIZED -> R.string.s11c_err_unauthorized
-        RewardFlow.ErrorKind.AD_NO_FILL -> R.string.s11c_err_ad_no_fill
-        RewardFlow.ErrorKind.AD_NETWORK -> R.string.s11c_err_ad_network
-        RewardFlow.ErrorKind.AD_LOAD_FAILED -> R.string.s11c_err_ad_load_failed
-        RewardFlow.ErrorKind.AD_SHOW_FAILED -> R.string.s11c_err_ad_show_failed
-        RewardFlow.ErrorKind.AD_CLOSED_EARLY -> R.string.s11c_err_ad_closed_early
-        RewardFlow.ErrorKind.NOT_FOREGROUND -> R.string.s11c_err_not_foreground
-        RewardFlow.ErrorKind.VERIFY_PENDING -> R.string.s11c_err_verify_pending
-        RewardFlow.ErrorKind.VERIFY_EXPIRED -> R.string.s11c_err_verify_expired
-        RewardFlow.ErrorKind.VERIFY_FAILED -> R.string.s11c_err_verify_failed
-        RewardFlow.ErrorKind.NOT_GRANTED -> R.string.s11c_err_not_granted
-    }
-
     private fun updateStorageUi() {
         val granted = StorageAccess.hasAccess(this)
         storageText.setText(if (granted) R.string.storage_granted else R.string.storage_needed)
@@ -602,13 +320,6 @@ class MainActivity : Activity() {
 
     private fun startFloatingService(resultCode: Int, data: Intent) {
         if (FloatingService.isRunning) return
-        // Stage 11C: jangan menjalankan service tanpa konfirmasi akses server yang masih segar,
-        // dan tidak bila sesi gratis sudah habis selama rantai izin berlangsung (jam monotonik).
-        if (!RewardFlow.hasFreshGrant() || FreeSessionGuard.hasExpired()) {
-            Toast.makeText(this, R.string.s11c_toast_not_verified, Toast.LENGTH_LONG).show()
-            updateUi()
-            return
-        }
         // Cegah tekan berulang selama service sedang dimulai; updateUi() mengaktifkan kembali.
         activateButton.isEnabled = false
         try {
@@ -647,8 +358,7 @@ class MainActivity : Activity() {
         statusBadge.setTextColor(getColor(if (running) R.color.s10_on_light else R.color.s10_muted))
         statusPill.setBackgroundResource(if (running) R.drawable.bg_s10_pill_on else R.drawable.bg_s10_pill_off)
         statusDot.setBackgroundResource(if (running) R.drawable.bg_s10_dot_on else R.drawable.bg_s10_dot_off)
-        // Stage 11C: START dikunci selama alur iklan/verifikasi berjalan (mencegah klik ganda).
-        activateButton.isEnabled = !running && !RewardFlow.isBusy
+        activateButton.isEnabled = !running
         activateButton.visibility = if (running) View.GONE else View.VISIBLE
         stopButton.visibility = if (running) View.VISIBLE else View.GONE
         showBubbleButton.visibility = if (running && FloatingService.bubbleHidden) View.VISIBLE else View.GONE

@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
@@ -38,6 +39,7 @@ import android.widget.ImageButton
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -99,6 +101,21 @@ class BrowserWindow(
     private var windowFocusable = false
     private var pendingKeyboardView: View? = null
 
+    /**
+     * Stage 11.1: AI View Mode (hasil Pointer -> sendToAiMode). Hanya baca: window TIDAK PERNAH
+     * fokusable, address bar tidak masuk mode mengetik, keyboard tidak muncul. Scroll, zoom, dan
+     * membuka link tetap normal. False = Normal Browser Mode (dibuka manual dari menu Bubble).
+     * Diubah hanya lewat [setAiReadOnlyMode].
+     */
+    var aiReadOnlyMode = false
+        private set
+
+    // Membedakan tap (boleh memicu keyboard) dari scroll/pinch (tidak boleh) di Normal Browser Mode.
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var webDownX = 0f
+    private var webDownY = 0f
+    private var webGestureMoved = false
+
     // Pergeseran sementara saat keyboard menutupi window (Android 11+).
     private var imeShifted = false
     private var imeRestoreY = 0
@@ -156,6 +173,37 @@ class BrowserWindow(
     /** Navigate the existing WebView without replacing its instance or browser session. */
     fun navigate(url: String) {
         webView.loadUrl(url)
+    }
+
+    /**
+     * Stage 11.1: pindah antara AI View Mode (true) dan Normal Browser Mode (false).
+     * Aman dipanggil berulang. Tidak menyentuh WebView, halaman, riwayat, atau scroll.
+     * Saat masuk AI View Mode semua sisa state mengetik dibersihkan dan window dipaksa NOT_FOCUSABLE.
+     */
+    fun setAiReadOnlyMode(enabled: Boolean) {
+        if (aiReadOnlyMode == enabled) return
+        aiReadOnlyMode = enabled
+        if (enabled) {
+            // Bersihkan sisa sesi mengetik: timer, permintaan keyboard tertunda, fokus address bar.
+            removeCallbacks(focusReleaseRunnable)
+            pendingKeyboardView = null
+            releaseFocus()
+            addressBar.clearFocus()
+        }
+        applyAddressBarMode()
+    }
+
+    /** Address bar hanya bisa dipakai mengetik di Normal Browser Mode; di AI View Mode hanya menampilkan URL. */
+    private fun applyAddressBarMode() {
+        val editable = !aiReadOnlyMode
+        addressBar.isFocusable = editable
+        addressBar.isFocusableInTouchMode = editable
+        addressBar.isCursorVisible = editable
+        addressBar.isLongClickable = editable
+        if (!editable) {
+            // Tampilkan URL halaman saat ini (teks yang setengah diketik tidak boleh tertinggal).
+            webView.url?.let { updateAddress(it) }
+        }
     }
 
     /**
@@ -360,14 +408,34 @@ class BrowserWindow(
             }
         }
 
-        // Window harus bisa fokus agar input di dalam halaman web bisa mengetik.
+        // Normal Browser Mode: window dibuat fokusable saat disentuh agar input di halaman web bisa
+        // mengetik. Keyboard hanya dipicu ulang untuk TAP; scroll/pinch tidak memicunya dan fokus
+        // dilepas lebih cepat. AI View Mode: tidak ada perubahan fokus sama sekali (return false =
+        // sentuhan tetap sampai ke WebView untuk scroll, zoom, dan klik link).
         webView.setOnTouchListener { _, event ->
+            if (aiReadOnlyMode) return@setOnTouchListener false
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> setWindowFocusable(true)
-                MotionEvent.ACTION_UP -> {
-                    scheduleWebInputCheck()
-                    scheduleFocusRelease(FOCUS_RELEASE_DELAY_MS)
+                MotionEvent.ACTION_DOWN -> {
+                    webDownX = event.x
+                    webDownY = event.y
+                    webGestureMoved = false
+                    setWindowFocusable(true)
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> webGestureMoved = true // pinch bukan tap
+                MotionEvent.ACTION_MOVE -> {
+                    if (!webGestureMoved &&
+                        (abs(event.x - webDownX) > touchSlop || abs(event.y - webDownY) > touchSlop)
+                    ) webGestureMoved = true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (webGestureMoved) {
+                        scheduleFocusRelease(SCROLL_RELEASE_DELAY_MS)
+                    } else {
+                        scheduleWebInputCheck()
+                        scheduleFocusRelease(FOCUS_RELEASE_DELAY_MS)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> scheduleFocusRelease(SCROLL_RELEASE_DELAY_MS)
             }
             false
         }
@@ -417,6 +485,8 @@ class BrowserWindow(
 
     private fun setupAddressBar() {
         addressBar.setOnTouchListener { _, event ->
+            // AI View Mode: sentuhan dikonsumsi; tidak ada fokus, keyboard, atau seleksi teks.
+            if (aiReadOnlyMode) return@setOnTouchListener true
             if (event.actionMasked == MotionEvent.ACTION_DOWN) beginTyping(addressBar)
             false
         }
@@ -436,6 +506,7 @@ class BrowserWindow(
     }
 
     private fun submitAddress() {
+        if (aiReadOnlyMode) return
         val url = UrlResolver.resolve(addressBar.text.toString()) ?: return
         releaseFocus()
         webView.loadUrl(url)
@@ -530,6 +601,7 @@ class BrowserWindow(
 
     /** Mulai mengetik di [view]: window dibuat fokusable, lalu keyboard ditampilkan. */
     private fun beginTyping(view: View) {
+        if (aiReadOnlyMode) return // AI View Mode: tidak pernah mengetik
         setWindowFocusable(true)
         if (hasWindowFocus()) {
             showKeyboardFor(view)
@@ -556,6 +628,8 @@ class BrowserWindow(
 
     /** Hidupkan/matikan FLAG_NOT_FOCUSABLE. Saat tidak mengetik, aplikasi di belakang tetap fokus. */
     private fun setWindowFocusable(focusable: Boolean) {
+        // Pengaman terpusat: apa pun jalurnya, AI View Mode tidak boleh membuat window fokusable.
+        if (focusable && aiReadOnlyMode) return
         if (windowFocusable == focusable) return
         windowFocusable = focusable
         params.flags = if (focusable) {
@@ -587,10 +661,10 @@ class BrowserWindow(
      */
     private fun scheduleWebInputCheck() {
         postDelayed({
-            if (!windowFocusable || !hasWindowFocus() || isKeyboardShowing()) return@postDelayed
+            if (aiReadOnlyMode || !windowFocusable || !hasWindowFocus() || isKeyboardShowing()) return@postDelayed
             imm.restartInput(webView)
             postDelayed({
-                if (windowFocusable && imm.isAcceptingText) {
+                if (!aiReadOnlyMode && windowFocusable && imm.isAcceptingText) {
                     imm.showSoftInput(webView, 0)
                 }
             }, 120)
@@ -682,6 +756,7 @@ class BrowserWindow(
         private const val MARGIN_DP = 8
         private const val CORNER_RADIUS_DP = 14
         private const val FOCUS_RELEASE_DELAY_MS = 1500L
+        private const val SCROLL_RELEASE_DELAY_MS = 250L
         private const val FOCUS_POLL_MS = 1000L
 
         /** Parameter awal: 300x380dp (diperkecil bila layar kecil), di tengah area aman. */

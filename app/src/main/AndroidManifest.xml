@@ -28,12 +28,6 @@
         android:theme="@style/Theme.FloatingBrowser"
         android:usesCleartextTraffic="false">
 
-        <!-- Stage 11C: AdMob App ID. Nilai dari manifestPlaceholders (app/build.gradle.kts):
-             debug = ID uji Google; release = ID live hanya bila -PADMOB_APP_ID diberikan. -->
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="${admobAppId}" />
-
         <!-- Stage 7: gerbang password adalah pintu masuk (launcher). -->
         <activity
             android:name=".PasswordActivity"
@@ -93,20 +87,6 @@
             android:name=".FloatingService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
-
-        <service
-            android:name=".AccessibilityReaderService"
-            android:label="@string/s11_a11y_service_label"
-            android:description="@string/s11_a11y_description"
-            android:exported="true"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/s11_accessibility_config" />
-        </service>
 
     </application>
 
