@@ -30,6 +30,10 @@ class AccessibilityTextExtractor(
     private var visited = 0
     private val deadline = SystemClock.uptimeMillis() + TIME_BUDGET_MS
 
+    /** Task 1 (validasi): jumlah node yang dikunjungi dan jumlah node bertext di dalam region. Hanya angka. */
+    val visitedNodeCount: Int get() = visited
+    val textNodeCountInRegion: Int get() = collected.count { it.inRegion }
+
     /** Telusuri satu root window dan kumpulkan teks yang terlihat. */
     fun addRoot(root: AccessibilityNodeInfo) {
         collected.addAll(walk(root, 0))

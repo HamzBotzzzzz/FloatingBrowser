@@ -99,6 +99,18 @@ class FloatingService : Service() {
     // Generation permintaan hybrid yang sedang berjalan; hasil dari generation lain dibuang.
     private var hybridGeneration = -1
 
+    // Task 1: cuplikan status Accessibility terbaru (event, node tree, fingerprint, state). Murni data; tidak menyentuh
+    // UI/BubbleView dan tidak mengubah visibilitas apa pun. Dipakai tahap berikutnya.
+    @Volatile var a11ySnapshot: A11ySnapshot? = null
+        private set
+    private val a11yListener = A11yCoordinator.Listener { update ->
+        a11ySnapshot = update.snapshot
+        // Log ringkas hanya untuk tipe bermakna (EVENT_RECEIVED sudah dibatasi filter; tidak ada log per frame).
+        if (update.type != A11yUpdateType.EVENT_RECEIVED) {
+            Log.d(TAG, "a11y update=${update.type} state=${update.snapshot.state} trigger=${update.snapshot.triggerId}")
+        }
+    }
+
     // File Manager. Posisi dan ukuran diingat selama service hidup; folder selalu mulai dari root.
     private var fileManager: FileManagerWindow? = null
     private var lastFileManagerBounds: Rect? = null
@@ -118,6 +130,9 @@ class FloatingService : Service() {
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
         bubbleStore.registerChangeListener(bubbleConfigListener)
         hybrid = HybridExtractionController(this, mainHandler, ::runPrimaryOcr, hybridListener)
+        // Task 1: status Accessibility diterima langsung dari koordinator (tidak lewat BubbleView/overlay).
+        A11yCoordinator.addListener(a11yListener)
+        a11ySnapshot = A11yCoordinator.snapshot()
         bubbleHidden = false
         isRunning = true
         stateListener?.invoke()
@@ -210,6 +225,7 @@ class FloatingService : Service() {
         removeModeMenu()
         invalidateOcr()
         hybrid?.release(); hybrid = null
+        A11yCoordinator.removeListener(a11yListener)
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
         closePointerOverlay()
@@ -816,6 +832,7 @@ class FloatingService : Service() {
         override fun onSuccess(text: String, source: HybridExtractionController.Source) {
             if (stale()) return
             Log.i(TAG, "Hybrid berhasil via $source (${text.length} karakter)")
+            if (source == HybridExtractionController.Source.ACCESSIBILITY) A11yCoordinator.markProcessingActive("sent_to_ai_mode")
             sendToAiMode(text)
         }
 

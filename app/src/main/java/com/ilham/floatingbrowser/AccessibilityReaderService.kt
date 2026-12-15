@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -38,10 +39,14 @@ class AccessibilityReaderService : AccessibilityService() {
         // canRetrieveWindowContent TIDAK bisa di-set lewat kode (properti read-only), jadi jangan buat
         // AccessibilityServiceInfo baru di sini: itu juga akan menimpa konfigurasi XML.
         instance = this
+        A11yCoordinator.onServiceConnected(packageName)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Sengaja kosong: tidak ada pengumpulan pasif.
+        // Task 1: HANYA metadata (jenis, paket, kelas) ke koordinator. Tidak ada akses node/teks dan tidak ada
+        // pengumpulan pasif; pembacaan node tree tetap hanya lewat readRegion() atas permintaan pengguna.
+        if (event == null) return
+        A11yCoordinator.onEvent(event.eventType, event.packageName, event.className)
     }
 
     override fun onInterrupt() {
@@ -49,12 +54,12 @@ class AccessibilityReaderService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (instance === this) instance = null
+        if (instance === this) { instance = null; A11yCoordinator.onServiceDisconnected() }
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        if (instance === this) { instance = null; A11yCoordinator.onServiceDisconnected() }
         super.onDestroy()
     }
 
@@ -64,7 +69,14 @@ class AccessibilityReaderService : AccessibilityService() {
      * dilewati. Jendela di bawah tidak dibaca bila jendela di atasnya sudah memuat seluruh region
      * (mis. dialog), supaya teks yang tertutup tidak ikut.
      */
-    fun readRegion(region: Rect): ReadResult {
+    fun readRegion(region: Rect): ReadResult = readRegionValidated(region).first
+
+    /**
+     * Task 1: sama dengan [readRegion] (logika pembacaan tidak berubah) ditambah metadata validasi node tree
+     * (root tersedia, jumlah node, jumlah node bertext, durasi). Tidak mengarang teks bila node tidak tersedia.
+     */
+    fun readRegionValidated(region: Rect): Pair<ReadResult, NodeTreeValidation> {
+        val startedAt = SystemClock.uptimeMillis()
         val extractor = AccessibilityTextExtractor(packageName, region)
         var rootsRead = 0
 
@@ -108,9 +120,18 @@ class AccessibilityReaderService : AccessibilityService() {
             }
         }
 
-        if (rootsRead == 0) return ReadResult.Unavailable
+        val elapsed = SystemClock.uptimeMillis() - startedAt
+        if (rootsRead == 0) {
+            return ReadResult.Unavailable to NodeTreeValidation.failed(elapsed, false, "no_root")
+        }
         val text = extractor.result()
-        return if (text.isBlank()) ReadResult.Empty else ReadResult.Text(text)
+        val nodes = extractor.visitedNodeCount
+        val textNodes = extractor.textNodeCountInRegion
+        return if (text.isBlank()) {
+            ReadResult.Empty to NodeTreeValidation(NodeTreeValidation.Status.EMPTY, true, nodes, textNodes, 0, elapsed)
+        } else {
+            ReadResult.Text(text) to NodeTreeValidation(NodeTreeValidation.Status.AVAILABLE, true, nodes, textNodes, text.length, elapsed)
+        }
     }
 
     /**
