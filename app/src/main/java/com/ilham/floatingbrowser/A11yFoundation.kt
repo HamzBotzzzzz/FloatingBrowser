@@ -405,9 +405,19 @@ object A11yCoordinator {
     }
 
     /** Batalkan pembacaan aktif (pindah mode / service berhenti). Hasil susulan akan diabaikan sebagai basi. */
-    fun onReadCancelled(triggerId: Long, reason: String) {
-        val t = machine.transition(A11yProcessState.IDLE, A11ySource.RESET, triggerId, reason)
-        t?.let { logTransition(it); notify(A11yUpdateType.STATE_CHANGED, it) }
+    fun onReadCancelled(triggerId: Long, reason: String) = toIdle(triggerId, reason)
+
+    /**
+     * Task 2: akhiri sesi aktif apa pun statenya (mode berpindah, Pointer dibatalkan, browser ditutup, service berhenti).
+     * Tidak berefek bila sudah IDLE. Baseline fingerprint dipertahankan agar deduplikasi lintas sesi tetap bekerja.
+     */
+    fun resetActive(reason: String) = toIdle(0L, reason)
+
+    private fun toIdle(triggerId: Long, reason: String) {
+        val t = machine.transition(A11yProcessState.IDLE, A11ySource.RESET, triggerId, reason) ?: return
+        synchronized(lock) { lastValidation = null; lastChange = null }
+        logTransition(t)
+        notify(A11yUpdateType.STATE_CHANGED, t)
     }
 
     // ------------------------------------------------------------ Hook pipeline lanjutan (belum dipakai penuh di Task 1)
