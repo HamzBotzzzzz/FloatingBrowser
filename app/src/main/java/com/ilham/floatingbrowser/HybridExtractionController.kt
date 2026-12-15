@@ -74,8 +74,6 @@ class HybridExtractionController(
         internal var stage = Stage.PRIMARY
         internal var primaryTimeout: Runnable? = null
         internal var fallbackTimeout: Runnable? = null
-        /** Task 1: id trigger koordinator state untuk pembacaan node tree sesi ini (0 = belum/ tidak ada). */
-        internal var a11yTrigger = 0L
     }
 
     private val appContext: Context = context.applicationContext
@@ -116,7 +114,6 @@ class HybridExtractionController(
         s.cancelled = true
         clearTimeouts(s)
         session = null
-        if (s.a11yTrigger != 0L) A11yCoordinator.onReadCancelled(s.a11yTrigger, "hybrid_cancelled")
     }
 
     fun release() {
@@ -155,11 +152,7 @@ class HybridExtractionController(
             return
         }
 
-        s.a11yTrigger = A11yCoordinator.onReadStarted()
-        val timeout = Runnable {
-            A11yCoordinator.onReadFinished(s.a11yTrigger, NodeTreeValidation.failed(FALLBACK_TIMEOUT_MS, true, "timeout"), null, "timeout")
-            fail(s, Failure.A11Y_TIMEOUT)
-        }
+        val timeout = Runnable { fail(s, Failure.A11Y_TIMEOUT) }
         s.fallbackTimeout = timeout
         mainHandler.postDelayed(timeout, FALLBACK_TIMEOUT_MS)
 
@@ -168,23 +161,11 @@ class HybridExtractionController(
         try {
             executor.execute {
                 if (s.cancelled) return@execute
-                val t0 = android.os.SystemClock.uptimeMillis()
-                var validation: NodeTreeValidation? = null
                 val result: AccessibilityReaderService.ReadResult? = try {
-                    val (r, v) = service.readRegionValidated(rect)
-                    validation = v
-                    r
+                    service.readRegion(rect)
                 } catch (e: RuntimeException) {
                     Log.w(TAG, "Pembacaan Aksesibilitas gagal", e)
-                    validation = NodeTreeValidation.failed(android.os.SystemClock.uptimeMillis() - t0, false, e.javaClass.simpleName)
                     null
-                }
-                // Validasi + fingerprint dilaporkan ke koordinator (trigger basi diabaikan di sana). Teks tidak disimpan.
-                if (!s.cancelled && validation != null) {
-                    A11yCoordinator.onReadFinished(
-                        s.a11yTrigger, validation, (result as? AccessibilityReaderService.ReadResult.Text)?.text,
-                        "$rect"
-                    )
                 }
                 mainHandler.post { onFallbackDone(s, result) }
             }

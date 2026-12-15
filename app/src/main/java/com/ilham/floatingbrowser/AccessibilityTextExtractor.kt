@@ -22,19 +22,13 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class AccessibilityTextExtractor(
     private val ownPackage: String,
-    private val region: Rect,
-    /** Task 2: bila non-null, hanya node milik paket ini yang dibaca (node paket lain dilewati). Default null = perilaku lama. */
-    private val requiredPackage: String? = null
+    private val region: Rect
 ) {
     private class Item(val text: String, val norm: String, val bounds: Rect, val inRegion: Boolean)
 
     private val collected = ArrayList<Item>()
     private var visited = 0
     private val deadline = SystemClock.uptimeMillis() + TIME_BUDGET_MS
-
-    /** Task 1 (validasi): jumlah node yang dikunjungi dan jumlah node bertext di dalam region. Hanya angka. */
-    val visitedNodeCount: Int get() = visited
-    val textNodeCountInRegion: Int get() = collected.count { it.inRegion }
 
     /** Telusuri satu root window dan kumpulkan teks yang terlihat. */
     fun addRoot(root: AccessibilityNodeInfo) {
@@ -71,7 +65,6 @@ class AccessibilityTextExtractor(
         if (depth > MAX_DEPTH || visited >= MAX_NODES || SystemClock.uptimeMillis() > deadline) return emptyList()
         visited++
         if (node.packageName?.toString() == ownPackage) return emptyList()
-        if (requiredPackage != null && node.packageName?.toString() != requiredPackage) return emptyList()
         if (!node.isVisibleToUser) return emptyList()
 
         val bounds = Rect()

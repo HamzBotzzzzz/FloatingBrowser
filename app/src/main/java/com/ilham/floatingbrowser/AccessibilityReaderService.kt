@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -24,9 +23,6 @@ import android.view.accessibility.AccessibilityWindowInfo
  */
 class AccessibilityReaderService : AccessibilityService() {
 
-    // Task 2: pembaca otomatis khusus allow-list; dibuat saat service terhubung, dihentikan saat unbind/destroy.
-    private var autoReader: A11yAutoReader? = null
-
     sealed class ReadResult {
         /** Ada teks di dalam region. */
         class Text(val text: String) : ReadResult()
@@ -42,21 +38,10 @@ class AccessibilityReaderService : AccessibilityService() {
         // canRetrieveWindowContent TIDAK bisa di-set lewat kode (properti read-only), jadi jangan buat
         // AccessibilityServiceInfo baru di sini: itu juga akan menimpa konfigurasi XML.
         instance = this
-        A11yCoordinator.onServiceConnected(packageName)
-        autoReader?.shutdown()
-        autoReader = A11yAutoReader(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Task 2: gerbang allow-list PALING AWAL. Event paket di luar allow-list dibuang di sini: tidak ke koordinator,
-        // tidak ke filter, tidak ke auto-read, tidak ada Toast. Event tidak pernah membaca node; ia hanya menjadwalkan
-        // (dengan debounce) pembacaan khusus paket allow-list lewat A11yAutoReader.
-        if (event == null) return
-        if (!A11yAllowList.isAllowed(event.packageName)) return
-        val kind = A11yCoordinator.onEvent(event.eventType, event.packageName, event.className) ?: return
-        if (kind == A11yEventKind.WINDOW_STATE_CHANGED || kind == A11yEventKind.WINDOW_CONTENT_CHANGED) {
-            autoReader?.onTrigger(event.packageName.toString())
-        }
+        // Sengaja kosong: tidak ada pengumpulan pasif.
     }
 
     override fun onInterrupt() {
@@ -64,14 +49,12 @@ class AccessibilityReaderService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        autoReader?.shutdown(); autoReader = null
-        if (instance === this) { instance = null; A11yCoordinator.onServiceDisconnected() }
+        if (instance === this) instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        autoReader?.shutdown(); autoReader = null
-        if (instance === this) { instance = null; A11yCoordinator.onServiceDisconnected() }
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
@@ -81,14 +64,7 @@ class AccessibilityReaderService : AccessibilityService() {
      * dilewati. Jendela di bawah tidak dibaca bila jendela di atasnya sudah memuat seluruh region
      * (mis. dialog), supaya teks yang tertutup tidak ikut.
      */
-    fun readRegion(region: Rect): ReadResult = readRegionValidated(region).first
-
-    /**
-     * Task 1: sama dengan [readRegion] (logika pembacaan tidak berubah) ditambah metadata validasi node tree
-     * (root tersedia, jumlah node, jumlah node bertext, durasi). Tidak mengarang teks bila node tidak tersedia.
-     */
-    fun readRegionValidated(region: Rect): Pair<ReadResult, NodeTreeValidation> {
-        val startedAt = SystemClock.uptimeMillis()
+    fun readRegion(region: Rect): ReadResult {
         val extractor = AccessibilityTextExtractor(packageName, region)
         var rootsRead = 0
 
@@ -132,85 +108,9 @@ class AccessibilityReaderService : AccessibilityService() {
             }
         }
 
-        val elapsed = SystemClock.uptimeMillis() - startedAt
-        if (rootsRead == 0) {
-            return ReadResult.Unavailable to NodeTreeValidation.failed(elapsed, false, "no_root")
-        }
+        if (rootsRead == 0) return ReadResult.Unavailable
         val text = extractor.result()
-        val nodes = extractor.visitedNodeCount
-        val textNodes = extractor.textNodeCountInRegion
-        return if (text.isBlank()) {
-            ReadResult.Empty to NodeTreeValidation(NodeTreeValidation.Status.EMPTY, true, nodes, textNodes, 0, elapsed)
-        } else {
-            ReadResult.Text(text) to NodeTreeValidation(NodeTreeValidation.Status.AVAILABLE, true, nodes, textNodes, text.length, elapsed)
-        }
-    }
-
-    /**
-     * Task 2: baca node tree layar penuh KHUSUS milik [targetPackage] (wajib ada di [A11yAllowList]; bila tidak, ditolak
-     * tanpa menyentuh node). Hanya membaca, tanpa klik. Dipanggil dari background thread oleh A11yAutoReader.
-     * Hanya root yang packageName-nya sama dengan [targetPackage] dibaca; node paket lain dilewati di ekstraktor.
-     * Berbeda dari [readRegionValidated], paket sendiri TIDAK dibuang di sini karena allow-list-lah yang menentukan.
-     */
-    fun readAllowedPackage(targetPackage: String): Pair<ReadResult, NodeTreeValidation> {
-        val startedAt = SystemClock.uptimeMillis()
-        if (!A11yAllowList.isAllowed(targetPackage)) {
-            return ReadResult.Unavailable to NodeTreeValidation.failed(0L, false, "package_not_allowed")
-        }
-        val dm = resources.displayMetrics
-        val screen = Rect(0, 0, dm.widthPixels.coerceAtLeast(1), dm.heightPixels.coerceAtLeast(1))
-        val extractor = AccessibilityTextExtractor("", screen, targetPackage)
-        var rootsRead = 0
-
-        val windowList: List<AccessibilityWindowInfo> = try { windows } catch (e: RuntimeException) { emptyList() }
-        try {
-            val candidates = windowList
-                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                .sortedByDescending { it.layer }
-            for (window in candidates) {
-                val windowBounds = Rect()
-                window.getBoundsInScreen(windowBounds)
-                if (!Rect.intersects(windowBounds, screen)) continue
-                val root: AccessibilityNodeInfo = window.root ?: continue
-                var coversScreen = false
-                try {
-                    if (root.packageName?.toString() != targetPackage) continue
-                    extractor.addRoot(root)
-                    rootsRead++
-                    coversScreen = windowBounds.contains(screen)
-                } finally {
-                    recycleNode(root)
-                }
-                if (coversScreen) break
-            }
-        } finally {
-            for (w in windowList) recycleWindow(w)
-        }
-
-        if (rootsRead == 0) {
-            val root: AccessibilityNodeInfo? = try { rootInActiveWindow } catch (e: RuntimeException) { null }
-            if (root != null) {
-                try {
-                    if (root.packageName?.toString() == targetPackage) {
-                        extractor.addRoot(root)
-                        rootsRead++
-                    }
-                } finally {
-                    recycleNode(root)
-                }
-            }
-        }
-
-        val elapsed = SystemClock.uptimeMillis() - startedAt
-        if (rootsRead == 0) return ReadResult.Unavailable to NodeTreeValidation.failed(elapsed, false, "no_root")
-        val text = extractor.result()
-        val nodes = extractor.visitedNodeCount
-        val textNodes = extractor.textNodeCountInRegion
-        return if (text.isBlank()) {
-            ReadResult.Empty to NodeTreeValidation(NodeTreeValidation.Status.EMPTY, true, nodes, textNodes, 0, elapsed)
-        } else {
-            ReadResult.Text(text) to NodeTreeValidation(NodeTreeValidation.Status.AVAILABLE, true, nodes, textNodes, text.length, elapsed)
-        }
+        return if (text.isBlank()) ReadResult.Empty else ReadResult.Text(text)
     }
 
     /**

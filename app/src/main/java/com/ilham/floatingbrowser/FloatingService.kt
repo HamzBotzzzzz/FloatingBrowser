@@ -96,22 +96,8 @@ class FloatingService : Service() {
     @Volatile private var ocrGeneration = 0
     // Stage 11: orkestrator OCR (primer) -> Accessibility (fallback). Dimiliki service ini; dibatalkan lewat invalidateOcr().
     private var hybrid: HybridExtractionController? = null
-    // Task 3: dedicated AI Mode WebView; never shares BrowserWindow or its WebView instance.
-    private var backgroundAi: BackgroundAiProcessor? = null
     // Generation permintaan hybrid yang sedang berjalan; hasil dari generation lain dibuang.
     private var hybridGeneration = -1
-
-    // Task 1: cuplikan status Accessibility terbaru (event, node tree, fingerprint, state). Murni data; tidak menyentuh
-    // UI/BubbleView dan tidak mengubah visibilitas apa pun. Dipakai tahap berikutnya.
-    @Volatile var a11ySnapshot: A11ySnapshot? = null
-        private set
-    private val a11yListener = A11yCoordinator.Listener { update ->
-        a11ySnapshot = update.snapshot
-        // Log ringkas hanya untuk tipe bermakna (EVENT_RECEIVED sudah dibatasi filter; tidak ada log per frame).
-        if (update.type != A11yUpdateType.EVENT_RECEIVED) {
-            Log.d(TAG, "a11y update=${update.type} state=${update.snapshot.state} trigger=${update.snapshot.triggerId}")
-        }
-    }
 
     // File Manager. Posisi dan ukuran diingat selama service hidup; folder selalu mulai dari root.
     private var fileManager: FileManagerWindow? = null
@@ -132,9 +118,6 @@ class FloatingService : Service() {
         StorageAccess.releaseLegacyUriPermissions(contentResolver)
         bubbleStore.registerChangeListener(bubbleConfigListener)
         hybrid = HybridExtractionController(this, mainHandler, ::runPrimaryOcr, hybridListener)
-        // Task 1: status Accessibility diterima langsung dari koordinator (tidak lewat BubbleView/overlay).
-        A11yCoordinator.addListener(a11yListener)
-        a11ySnapshot = A11yCoordinator.snapshot()
         bubbleHidden = false
         isRunning = true
         stateListener?.invoke()
@@ -227,8 +210,6 @@ class FloatingService : Service() {
         removeModeMenu()
         invalidateOcr()
         hybrid?.release(); hybrid = null
-        backgroundAi?.release(); backgroundAi = null
-        A11yCoordinator.removeListener(a11yListener)
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
         closePointerOverlay()
@@ -835,8 +816,7 @@ class FloatingService : Service() {
         override fun onSuccess(text: String, source: HybridExtractionController.Source) {
             if (stale()) return
             Log.i(TAG, "Hybrid berhasil via $source (${text.length} karakter)")
-            if (source == HybridExtractionController.Source.ACCESSIBILITY) A11yCoordinator.markProcessingActive("sent_to_ai_mode")
-            sendToBackgroundAi(text)
+            sendToAiMode(text)
         }
 
         override fun onFailure(reason: HybridExtractionController.Failure) {
@@ -873,50 +853,6 @@ class FloatingService : Service() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-
-    /**
-     * Task 3: hasil Screen Pinning + Hybrid Extraction dikirim ke dedicated background AI.
-     * Jalur ini sengaja tidak memanggil createBrowser(), BrowserWindow, atau webView milik browser.
-     */
-    private fun sendToBackgroundAi(extractedText: String) {
-        if (!isRunning || activeMode != Mode.POINTER) return
-        if (extractedText.isBlank()) {
-            failAndRetry("Tidak ada teks soal untuk dikirim.")
-            return
-        }
-
-        closePointerOverlay()
-        bubble?.visibility = View.GONE
-        Toast.makeText(this, "Memproses jawaban…", Toast.LENGTH_SHORT).show()
-
-        val processor = backgroundAi ?: BackgroundAiProcessor(
-            this,
-            mainHandler,
-            object : BackgroundAiProcessor.Listener {
-                override fun onAnswer(key: String) {
-                    if (!isRunning) return
-                    savedSelection = null
-                    Toast.makeText(this@FloatingService, "✓ $key.", Toast.LENGTH_LONG).show()
-                    // Tetap di jalur Pointer; BrowserWindow tidak dibuka atau diubah.
-                    activeMode = Mode.POINTER
-                }
-
-                override fun onFailure(reason: String) {
-                    if (!isRunning) return
-                    Log.w(TAG, "Background AI failed: $reason")
-                    Toast.makeText(this@FloatingService, reason, Toast.LENGTH_LONG).show()
-                    activeMode = Mode.POINTER
-                    showPointerOverlay(savedSelection)
-                }
-            }
-        ).also { backgroundAi = it }
-
-        if (!processor.start(extractedText)) {
-            // start() memberi callback failure untuk kegagalan validasi/koneksi.
-            // Jangan membuka BrowserWindow sebagai fallback.
-        }
     }
 
     /**
