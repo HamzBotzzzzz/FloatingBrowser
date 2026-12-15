@@ -22,7 +22,9 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class AccessibilityTextExtractor(
     private val ownPackage: String,
-    private val region: Rect
+    private val region: Rect,
+    /** Task 2: bila non-null, hanya node milik paket ini yang dibaca (node paket lain dilewati). Default null = perilaku lama. */
+    private val requiredPackage: String? = null
 ) {
     private class Item(val text: String, val norm: String, val bounds: Rect, val inRegion: Boolean)
 
@@ -69,6 +71,7 @@ class AccessibilityTextExtractor(
         if (depth > MAX_DEPTH || visited >= MAX_NODES || SystemClock.uptimeMillis() > deadline) return emptyList()
         visited++
         if (node.packageName?.toString() == ownPackage) return emptyList()
+        if (requiredPackage != null && node.packageName?.toString() != requiredPackage) return emptyList()
         if (!node.isVisibleToUser) return emptyList()
 
         val bounds = Rect()

@@ -103,29 +103,8 @@ class FloatingService : Service() {
     // UI/BubbleView dan tidak mengubah visibilitas apa pun. Dipakai tahap berikutnya.
     @Volatile var a11ySnapshot: A11ySnapshot? = null
         private set
-    // Task 2: status Pointer singkat. Memakai mekanisme pesan yang sudah ada (Toast); PointerOverlay tidak diubah.
-    private var a11yToast: Toast? = null
-    // True sejak teks hasil Accessibility diserahkan ke AI Mode sampai sesi diakhiri; membuat status "Memproses…" tetap
-    // dianggap bagian dari alur Pointer walau activeMode sudah BROWSER. Status internal, bukan bukti overlay terlihat.
-    private var pointerHandoff = false
-    private val a11yPresenter = A11yStatusPresenter(
-        isPointerActive = { isRunning && (activeMode == Mode.POINTER || pointerHandoff) },
-        display = { text ->
-            a11yToast?.cancel()
-            a11yToast = Toast.makeText(this, text, Toast.LENGTH_SHORT).also { it.show() }
-        },
-        clearDisplay = { a11yToast?.cancel(); a11yToast = null }
-    )
-
-    /** Akhiri status proses sesi Pointer yang tidak relevan lagi (state koordinator -> IDLE, tampilan dibersihkan). */
-    private fun endPointerStatusSession(reason: String) {
-        pointerHandoff = false
-        A11yCoordinator.resetActive(reason)
-    }
-
     private val a11yListener = A11yCoordinator.Listener { update ->
         a11ySnapshot = update.snapshot
-        a11yPresenter.onUpdate(update)
         // Log ringkas hanya untuk tipe bermakna (EVENT_RECEIVED sudah dibatasi filter; tidak ada log per frame).
         if (update.type != A11yUpdateType.EVENT_RECEIVED) {
             Log.d(TAG, "a11y update=${update.type} state=${update.snapshot.state} trigger=${update.snapshot.triggerId}")
@@ -247,7 +226,6 @@ class FloatingService : Service() {
         invalidateOcr()
         hybrid?.release(); hybrid = null
         A11yCoordinator.removeListener(a11yListener)
-        a11yPresenter.clear()
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
         closePointerOverlay()
@@ -601,7 +579,6 @@ class FloatingService : Service() {
 
     /** Minimize: hanya menyembunyikan window. WebView, riwayat, dan scroll tidak disentuh. */
     private fun minimizeBrowser() {
-        endPointerStatusSession("browser_minimized")
         activeMode = Mode.NONE
         webView?.url?.let { session.saveUrl(it) }
         browserWindow?.hide()
@@ -610,7 +587,6 @@ class FloatingService : Service() {
 
     /** Close: WebView dihancurkan dan sesi tersimpan dihapus. Bubble tetap ada. */
     private fun closeBrowser() {
-        endPointerStatusSession("browser_closed")
         activeMode = Mode.NONE
         destroyBrowser()
         session.clear()
@@ -693,7 +669,6 @@ class FloatingService : Service() {
             windowManager.addView(overlay, params)
             pointerOverlay = overlay
             bubble?.visibility = View.GONE // selection menutupi layar; bubble tidak diperlukan
-            a11yPresenter.onPointerShown() // Task 2: tampilkan status tertunda bila masih relevan
         } catch (e: RuntimeException) {
             Log.e(TAG, "Pointer overlay gagal ditampilkan", e)
             activeMode = Mode.NONE; showBubbleAgain()
@@ -783,8 +758,7 @@ class FloatingService : Service() {
         if (!usePrimary) Log.w(TAG, "Primer capture tidak tersedia; langsung ke Accessibility")
         invalidateOcr() // juga membatalkan sesi hybrid sebelumnya
         val generation = ocrGeneration
-        Toast.makeText(this, A11yStatusLabels.READING, Toast.LENGTH_SHORT).show()
-        a11yPresenter.noteExternalShown(A11yStatusLabels.READING) // cegah label sama tampil dua kali saat fallback mulai
+        Toast.makeText(this, "Membaca teks…", Toast.LENGTH_SHORT).show()
         mainHandler.postDelayed({
             if (generation != ocrGeneration || !isRunning || activeMode != Mode.POINTER) return@postDelayed
             val controller = hybrid
@@ -858,10 +832,7 @@ class FloatingService : Service() {
         override fun onSuccess(text: String, source: HybridExtractionController.Source) {
             if (stale()) return
             Log.i(TAG, "Hybrid berhasil via $source (${text.length} karakter)")
-            if (source == HybridExtractionController.Source.ACCESSIBILITY) {
-                pointerHandoff = true
-                A11yCoordinator.markProcessingActive("sent_to_ai_mode")
-            }
+            if (source == HybridExtractionController.Source.ACCESSIBILITY) A11yCoordinator.markProcessingActive("sent_to_ai_mode")
             sendToAiMode(text)
         }
 
@@ -882,9 +853,6 @@ class FloatingService : Service() {
 
     /** Kegagalan: beri tahu lewat toast dan kembalikan Pointer dengan area yang sama (retry). Tidak ke MainActivity. */
     private fun failAndRetry(message: String) {
-        // Task 2: serah-terima gagal setelah PROCESSING ditandai -> jangan biarkan "Memproses…" basi. READ_FAILED dibiarkan
-        // (state itu bermakna dan pesan rincinya ditampilkan di bawah).
-        if (A11yCoordinator.snapshot().state == A11yProcessState.PROCESSING) endPointerStatusSession("handoff_failed")
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         activeMode = Mode.POINTER
         showPointerOverlay(savedSelection)
@@ -893,7 +861,6 @@ class FloatingService : Service() {
     private fun invalidateOcr() {
         ocrGeneration++
         hybrid?.cancel()
-        endPointerStatusSession("session_invalidated")
         mainHandler.removeCallbacks(aiCheckRunnable)
     }
 

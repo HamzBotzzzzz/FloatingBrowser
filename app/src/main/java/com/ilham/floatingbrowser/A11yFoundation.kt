@@ -14,11 +14,26 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Prinsip:
  *  - Event HANYA dicatat sebagai metadata (jenis, paket, waktu). Event tidak pernah membaca node atau teks.
- *    Pembacaan node tree tetap hanya terjadi lewat jalur Stage 11 yang dipicu pengguna (✓ di Pointer Mode).
- *  - Tidak ada polling dan tidak ada timer: semua kerja terjadi sebagai reaksi atas event/hasil baca.
+ *    Pembacaan node tree terjadi lewat jalur Stage 11 yang dipicu pengguna (✓ di Pointer Mode) ATAU (Task 2) lewat
+ *    [A11yAutoReader] khusus paket di [A11yAllowList]. Event dari paket di luar allow-list dibuang sejak awal.
+ *  - Tidak ada polling: kerja terjadi sebagai reaksi atas event/hasil baca. Satu-satunya timer = debounce/timeout [A11yAutoReader].
  *  - Isi teks tidak pernah disimpan atau dicatat di sini; hanya fingerprint, jumlah, dan durasi.
  *  - Tidak bergantung pada BubbleView atau visibilitas overlay. Konsumen (FloatingService) mendaftar sebagai listener.
  */
+
+/**
+ * Task 2: allow-list paket eksplisit untuk auto-read. Satu-satunya sumber kebenaran; tanpa wildcard/prefix/regex.
+ * Event dan pembacaan node untuk paket yang TIDAK ada di sini diabaikan sepenuhnya (tidak masuk filter, ekstraksi,
+ * maupun Toast). Untuk menambah paket uji coba milik sendiri, tambahkan string paketnya di [allowed] secara eksplisit.
+ */
+object A11yAllowList {
+    private val allowed: Set<String> = setOf(
+        "com.ilham.floatingbrowser"
+        // , "com.contoh.paketujicoba"   // paket uji coba milik sendiri: tambahkan di sini bila perlu
+    )
+
+    fun isAllowed(packageName: CharSequence?): Boolean = packageName != null && allowed.contains(packageName.toString())
+}
 
 /** Jenis event Accessibility yang dibedakan fondasi ini. */
 enum class A11yEventKind {
@@ -182,7 +197,7 @@ class A11yStateMachine(private val clock: () -> Long = { System.currentTimeMilli
 
 /** Filter event murah: tanpa menyentuh node. Menekan event beruntun sejenis agar tidak memicu pemrosesan berulang. */
 class A11yEventFilter(private val ownPackage: String, private val uptime: () -> Long = { SystemClock.uptimeMillis() }) {
-    enum class Decision { ACCEPTED, THROTTLED, IGNORED_OWN_PACKAGE, IGNORED_UNSUPPORTED }
+    enum class Decision { ACCEPTED, THROTTLED, IGNORED_OWN_PACKAGE, IGNORED_UNSUPPORTED, IGNORED_NOT_ALLOWED }
 
     private val lastAccepted = LongArray(A11yEventKind.values().size) { Long.MIN_VALUE / 2 }
     private val lastSignature = IntArray(A11yEventKind.values().size)
@@ -191,8 +206,10 @@ class A11yEventFilter(private val ownPackage: String, private val uptime: () -> 
 
     @Synchronized
     fun decide(kind: A11yEventKind, packageName: String?, className: String?): Decision {
+        // Task 2: allow-list diperiksa paling awal. Paket sendiri hanya lolos bila tercantum eksplisit di allow-list
+        // (aturan lama "abaikan paket sendiri" digantikan allow-list; [ownPackage] dipertahankan demi kompatibilitas).
+        if (!A11yAllowList.isAllowed(packageName)) return Decision.IGNORED_NOT_ALLOWED
         if (kind == A11yEventKind.OTHER) return suppress(Decision.IGNORED_UNSUPPORTED)
-        if (packageName == ownPackage) return suppress(Decision.IGNORED_OWN_PACKAGE)
         val i = kind.ordinal
         val now = uptime()
         val signature = (packageName.hashCode() * 31) + className.hashCode()
@@ -303,12 +320,16 @@ object A11yCoordinator {
         notify(A11yUpdateType.SERVICE_DISCONNECTED, t)
     }
 
-    /** Dipanggil dari onAccessibilityEvent. Hanya metadata; tidak menyentuh node. */
-    fun onEvent(eventType: Int, packageName: CharSequence?, className: CharSequence?) {
-        val f = synchronized(lock) { filter } ?: return
+    /**
+     * Dipanggil dari onAccessibilityEvent. Hanya metadata; tidak menyentuh node.
+     * Mengembalikan jenis event bila DITERIMA (allow-list + filter/throttle lolos), null bila diabaikan.
+     */
+    fun onEvent(eventType: Int, packageName: CharSequence?, className: CharSequence?): A11yEventKind? {
+        if (!A11yAllowList.isAllowed(packageName)) return null // Task 2: paket di luar allow-list diabaikan sepenuhnya
+        val f = synchronized(lock) { filter } ?: return null
         val kind = A11yEventKind.fromEventType(eventType)
         val decision = f.decide(kind, packageName?.toString(), className?.toString())
-        if (decision != A11yEventFilter.Decision.ACCEPTED) return
+        if (decision != A11yEventFilter.Decision.ACCEPTED) return null
         val suppressed = f.takeSuppressedCount()
         synchronized(lock) {
             lastEventKind = kind
@@ -317,6 +338,7 @@ object A11yCoordinator {
         }
         Log.i(TAG, "ACCESSIBILITY_EVENT_RECEIVED kind=$kind pkg=${packageName ?: "?"} suppressedBefore=$suppressed")
         notify(A11yUpdateType.EVENT_RECEIVED, null)
+        return kind
     }
 
     // ------------------------------------------------------------ Alur baca (dipanggil HybridExtractionController)
@@ -405,37 +427,29 @@ object A11yCoordinator {
     }
 
     /** Batalkan pembacaan aktif (pindah mode / service berhenti). Hasil susulan akan diabaikan sebagai basi. */
-    fun onReadCancelled(triggerId: Long, reason: String) = toIdle(triggerId, reason)
-
-    /**
-     * Task 2: akhiri sesi aktif apa pun statenya (mode berpindah, Pointer dibatalkan, browser ditutup, service berhenti).
-     * Tidak berefek bila sudah IDLE. Baseline fingerprint dipertahankan agar deduplikasi lintas sesi tetap bekerja.
-     */
-    fun resetActive(reason: String) = toIdle(0L, reason)
-
-    private fun toIdle(triggerId: Long, reason: String) {
-        val t = machine.transition(A11yProcessState.IDLE, A11ySource.RESET, triggerId, reason) ?: return
-        synchronized(lock) { lastValidation = null; lastChange = null }
-        logTransition(t)
-        notify(A11yUpdateType.STATE_CHANGED, t)
+    fun onReadCancelled(triggerId: Long, reason: String) {
+        val t = machine.transition(A11yProcessState.IDLE, A11ySource.RESET, triggerId, reason)
+        t?.let { logTransition(it); notify(A11yUpdateType.STATE_CHANGED, it) }
     }
 
-    // ------------------------------------------------------------ Hook pipeline lanjutan (belum dipakai penuh di Task 1)
+    // ------------------------------------------------------------ Hook pipeline lanjutan (Task 2: dipakai A11yAutoReader)
 
-    fun markProcessing(triggerId: Long, reason: String) = pipeline(A11yProcessState.PROCESSING, triggerId, reason)
+    /** Task 2: ketiga hook mengembalikan true hanya bila transisi DITERIMA (trigger masih terkini); false = basi/ditolak. */
+    fun markProcessing(triggerId: Long, reason: String): Boolean = pipeline(A11yProcessState.PROCESSING, triggerId, reason)
 
     /** Untuk pemanggil yang tidak memegang triggerId (FloatingService): memakai trigger aktif saat ini. */
     fun markProcessingActive(reason: String) {
         val id = machine.currentTrigger
         if (id != 0L) pipeline(A11yProcessState.PROCESSING, id, reason)
     }
-    fun markResultReady(triggerId: Long, reason: String) = pipeline(A11yProcessState.RESULT_READY, triggerId, reason)
-    fun markResultSeen(triggerId: Long, reason: String) = pipeline(A11yProcessState.RESULT_SEEN, triggerId, reason)
+    fun markResultReady(triggerId: Long, reason: String): Boolean = pipeline(A11yProcessState.RESULT_READY, triggerId, reason)
+    fun markResultSeen(triggerId: Long, reason: String): Boolean = pipeline(A11yProcessState.RESULT_SEEN, triggerId, reason)
 
-    private fun pipeline(next: A11yProcessState, triggerId: Long, reason: String) {
-        val t = machine.transition(next, A11ySource.PIPELINE, triggerId, reason) ?: return
+    private fun pipeline(next: A11yProcessState, triggerId: Long, reason: String): Boolean {
+        val t = machine.transition(next, A11ySource.PIPELINE, triggerId, reason) ?: return false
         logTransition(t)
         notify(A11yUpdateType.STATE_CHANGED, t)
+        return true
     }
 
     // ------------------------------------------------------------ Internal
