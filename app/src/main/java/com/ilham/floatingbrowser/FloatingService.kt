@@ -96,6 +96,8 @@ class FloatingService : Service() {
     @Volatile private var ocrGeneration = 0
     // Stage 11: orkestrator OCR (primer) -> Accessibility (fallback). Dimiliki service ini; dibatalkan lewat invalidateOcr().
     private var hybrid: HybridExtractionController? = null
+    // Task 3: dedicated AI Mode WebView; never shares BrowserWindow or its WebView instance.
+    private var backgroundAi: BackgroundAiProcessor? = null
     // Generation permintaan hybrid yang sedang berjalan; hasil dari generation lain dibuang.
     private var hybridGeneration = -1
 
@@ -225,6 +227,7 @@ class FloatingService : Service() {
         removeModeMenu()
         invalidateOcr()
         hybrid?.release(); hybrid = null
+        backgroundAi?.release(); backgroundAi = null
         A11yCoordinator.removeListener(a11yListener)
         ocrExecutor.shutdownNow()
         screenGrabber?.release(); screenGrabber = null
@@ -833,7 +836,7 @@ class FloatingService : Service() {
             if (stale()) return
             Log.i(TAG, "Hybrid berhasil via $source (${text.length} karakter)")
             if (source == HybridExtractionController.Source.ACCESSIBILITY) A11yCoordinator.markProcessingActive("sent_to_ai_mode")
-            sendToAiMode(text)
+            sendToBackgroundAi(text)
         }
 
         override fun onFailure(reason: HybridExtractionController.Failure) {
@@ -870,6 +873,50 @@ class FloatingService : Service() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+
+    /**
+     * Task 3: hasil Screen Pinning + Hybrid Extraction dikirim ke dedicated background AI.
+     * Jalur ini sengaja tidak memanggil createBrowser(), BrowserWindow, atau webView milik browser.
+     */
+    private fun sendToBackgroundAi(extractedText: String) {
+        if (!isRunning || activeMode != Mode.POINTER) return
+        if (extractedText.isBlank()) {
+            failAndRetry("Tidak ada teks soal untuk dikirim.")
+            return
+        }
+
+        closePointerOverlay()
+        bubble?.visibility = View.GONE
+        Toast.makeText(this, "Memproses jawaban…", Toast.LENGTH_SHORT).show()
+
+        val processor = backgroundAi ?: BackgroundAiProcessor(
+            this,
+            mainHandler,
+            object : BackgroundAiProcessor.Listener {
+                override fun onAnswer(key: String) {
+                    if (!isRunning) return
+                    savedSelection = null
+                    Toast.makeText(this@FloatingService, "✓ $key.", Toast.LENGTH_LONG).show()
+                    // Tetap di jalur Pointer; BrowserWindow tidak dibuka atau diubah.
+                    activeMode = Mode.POINTER
+                }
+
+                override fun onFailure(reason: String) {
+                    if (!isRunning) return
+                    Log.w(TAG, "Background AI failed: $reason")
+                    Toast.makeText(this@FloatingService, reason, Toast.LENGTH_LONG).show()
+                    activeMode = Mode.POINTER
+                    showPointerOverlay(savedSelection)
+                }
+            }
+        ).also { backgroundAi = it }
+
+        if (!processor.start(extractedText)) {
+            // start() memberi callback failure untuk kegagalan validasi/koneksi.
+            // Jangan membuka BrowserWindow sebagai fallback.
+        }
     }
 
     /**
